@@ -1,0 +1,7 @@
+# PySide6-Essentials: only QtCore/QtGui/QtWidgets (no Addons needed -> smaller exe)
+PySide6-Essentials==6.12.1
+# PyMuPDF 2.x pulls in heavy dependencies such as onnxruntime and numpy, so pin 1.28.x
+PyMuPDF==1.28.2
+# docx conversion (session 10.5, MIT); pulls in opencv-python-headless, numpy, lxml, python-docx, fonttools (~200 MB).
+# Imported lazily; without it Word conversion falls back to text only. Install with PyMuPDF pinned to keep 1.28.2.
+pdf2docx==0.5.13

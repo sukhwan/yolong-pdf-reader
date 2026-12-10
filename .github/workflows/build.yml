@@ -1,0 +1,72 @@
+name: Build
+
+# Every push builds the exe (downloadable from the run's "Artifacts").
+# Pushing a tag like v1.0.0 also creates a GitHub Release with the installer and zip attached.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to create releases
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install dependencies and run the tests
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller==6.22.3
+          python -m unittest
+
+      - name: Build exe
+        shell: cmd
+        run: build_exe.bat ci
+
+      - name: Install / update Inno Setup (Korean.isl needs a recent 6.x)
+        shell: pwsh
+        run: choco upgrade innosetup -y --no-progress
+
+      - name: Build installer
+        id: setup
+        shell: cmd
+        run: |
+          call build_installer.bat ci || exit /b 1
+          for %%F in (dist\Yolong-PDF-Reader-*-Setup.exe) do echo setup=%%F>> "%GITHUB_OUTPUT%"
+
+      - name: Zip
+        id: zip
+        shell: pwsh
+        run: |
+          $ver = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "dev-" + "${{ github.sha }}".Substring(0, 7) }
+          $zip = "Yolong-PDF-Reader-$ver-win64.zip"
+          Compress-Archive -Path "dist\Yolong PDF Reader" -DestinationPath $zip
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Yolong-PDF-Reader-win64
+          path: dist/Yolong PDF Reader
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Yolong-PDF-Reader-Setup
+          path: ${{ steps.setup.outputs.setup }}
+
+      - name: Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ steps.setup.outputs.setup }}
+            ${{ steps.zip.outputs.zip }}
+          generate_release_notes: true

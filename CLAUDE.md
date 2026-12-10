@@ -1,0 +1,419 @@
+# Yolong PDF Reader — Working notes
+
+A lightweight, ad-free PDF viewer for Windows. Distributed to family and friends; source published on GitHub under AGPL-3.0.
+Talk with the user in **Korean**. **Everything that goes into git is in English**: code, comments, docstrings,
+docs (this file, README) and commit messages. Korean and the other UI languages appear only in the translation
+dictionaries (`KO` in `core/i18n.py`, `core/locales/*.py`) and in test data (e.g. Korean text search in `tests/test_search.py`).
+The user is on Claude Pro → save tokens: **one step per session**, keep files small.
+
+## Tech stack
+- Python 3.14, venv `.venv` (run with `run.bat`, tests with `.venv\Scripts\python -m unittest`)
+- UI: `PySide6-Essentials` (QtCore/QtGui/QtWidgets; QtPrintSupport only lazily in `app/printing.py` — no other Qt modules)
+- PDF: `PyMuPDF==1.28.2` pinned (2.x pulls in heavy dependencies such as onnxruntime and numpy)
+- Conversion: `pdf2docx==0.5.13` (MIT; brings opencv-headless, numpy, lxml, python-docx, fonttools) — lazy, optional
+- Distribution: PyInstaller **one-folder** (LGPL Qt requirement) + Inno Setup 6. The user builds the exe.
+  Repository: https://github.com/sukhwan/yolong-pdf-reader (modelled on `C:\ws\python\YolongViewer`). Session 14
+  replaced the first repository (sukhwan/yolong-pdf) with this fresh one, starting from a single initial commit;
+  the old history is kept locally in branch `old-history` and tag `old-v1.0.0`.
+
+## Design principles
+1. **Fast startup**: window within 1 second. `pymupdf` is imported only inside `core.document`; the UI imports it lazily when a file is opened.
+2. Heavy libraries (conversion, OCR, ...) are **imported lazily inside functions** (pdf2docx only on the first Word conversion).
+3. **No network access** (no ads, telemetry or auto-update).
+4. Responsiveness first: render only visible pages + LRU cache; on zoom, scale the cached image for instant display, then debounce the real render.
+5. `core/` stays **independent of the UI (Qt)** — keep it testable.
+6. Font for Korean text annotations: Noto Sans KR or NanumGothic (OFL). **Do not redistribute Malgun Gothic**.
+7. Ask the user before committing.
+
+## Folder structure
+```
+main.py                 entry point (shows the window first, opens files given on the command line)
+app/main_window.py      menus, toolbar, status bar, tabs (one PageView per document), open (multiple)/D&D/recent files/password
+app/chrome.py           ChromeMixin for MainWindow: ☰ menu button + hidden menu bar (Alt shows it; View > Menu Bar keeps it shown), status bar off by default (messages as a notice), full screen (F11)
+app/icons.py            drawn toolbar icons: view modes (`mode_icon`: continuous / single / two pages), zoom in/out (`zoom_icon`: magnifier +/-), fit width/page (`fit_icon`: page with ↔ / ↕), ☰ (`menu_icon`), slideshow / full screen (`slideshow_icon`, `fullscreen_icon`), recent files (`recent_icon`)
+app/printing.py         printing (session 9): QPrintDialog, page range, renders pages to a QPrinter (lazy import)
+app/annotate.py         AnnotateMixin for MainWindow: highlighter and text tools/colors, add/move/edit/delete, light refresh, page context menu
+app/settings.py         QSettings wrapper (10 recent files, last page per file, window geometry, fit mode, language). Tests use Settings(ini_path)
+core/document.py        PdfDocument: open, password, sources (merging), page sizes, outline, render (RGB buffer), reopen(), editing, save(), export_pages()
+core/layout.py          row grouping and page rectangles per view mode (continuous/single/two pages)
+core/page_ops.py        PageRef page list, edit commands (rotate/delete/move/insert), History (Undo/Redo, modified flag)
+core/search.py          search (SearchJob thread, per-tab SearchState) and text extraction
+core/hwp.py             .hwp 5 (OLE compound file) → HTML of text and tables, standard library only (session 14)
+core/formats.py         IMAGE_EXTS / OPEN_EXTS (no imports, so the UI can filter drops without loading PyMuPDF)
+core/i18n.py            UI string dictionaries (KO/EN) and tr("key", name=value) — Qt-free, also used by core messages
+core/locales/           other UI languages (session 12.7): ja, zh_CN, zh_TW, de, fr, es, ru, mn — one STRINGS dict each, loaded lazily
+core/annotations.py     Highlight, TextNote, FileEdit (in PageRef.annots), FileAnnot listing, text selection (select_rects), AnnotCmd, apply() (save/render), lazy note font
+core/export/            conversion (session 10): convert() by extension; images.py (PNG/JPEG), ooxml.py (docx text, xlsx tables, zip helpers), pptx.py (page pictures), word.py (10.5: docx via pdf2docx)
+ui/page_view.py         PageView: Layout → request only visible rows (+2 rows before/after) → LRU cache (192 MB)
+ui/render_worker.py     background render thread (opens its own copy of the document, 'page' before 'thumb')
+ui/thumbnail_panel.py   thumbnails (lazy render, max 300 loaded, multi-select, context menu, drag to reorder) / ui/outline_panel.py outline / ui/search_bar.py find bar (Ctrl+F)
+ui/slideshow.py         slideshow (session 12.6): full-screen window, one fitted page at a time
+ui/dialogs/             dialogs (password_dialog, note_dialog, protect_dialog: Save with Password, watermark_dialog)
+resources/fonts/        NanumGothic-Regular.ttf (note font) + OFL.txt, NotoSans-Regular.ttf (fallback) + NotoSans-OFL.txt; bundle all
+resources/yolong_pdf.ico app/window/installer icon, made by tools/make_icon.py: page + red "PDF" band + the bird's head cut out of resources/brand/yolong_icon_1024.png (below 48 px: compact layout, head on top, "PDF" band below)
+resources/brand/       yolong_icon_1024.png: the Yolong character, also shown (128 px) in the About box (`MainWindow.about_box()`); bundled
+tools/                  make_icon.py (icon), collect_licenses.py (dist-info licence files → dist licenses folder)
+licenses/               GPL-3.0.txt, LGPL-3.0.txt (Qt/PySide6 LGPL texts, copied next to the exe)
+build_exe.bat           PyInstaller one-folder build → "dist\Yolong PDF Reader" (+ LICENSE, notices, licenses); `ci` = no pause
+build_installer.bat     Inno Setup → dist\Yolong-PDF-Reader-<APP_VERSION>-Setup.exe (installer/YolongPDF.iss)
+.github/workflows/      build.yml: tests + exe + setup on every push; tag v* → GitHub Release with setup and zip
+tests/                  unittest
+```
+
+### Distribution notes (session 11)
+- Version = `APP_VERSION` in `app/main_window.py` (About box, setup name); the release tag `vX.Y.Z` should match it.
+- `build_exe.bat` uses `.venv\Scripts\python` when it exists (`python` in CI), so PyInstaller goes into the venv
+  (`pip install pyinstaller==6.22.3`, same pin as CI). Data: `resources\fonts`, `resources\yolong_pdf.ico`
+  (code finds them relative to `__file__`, which is `_internal` in the frozen app). The lazy imports
+  (pdf2docx, QtPrintSupport) are still found by PyInstaller's analysis. **`opencv_videoio_ffmpeg*.dll` is deleted
+  after the build**: FFmpeg (LGPL, ~25 MB) is only for video I/O, never used by pdf2docx — fewer notices, smaller.
+- Licences: `collect_licenses.py` copies every LICENSE/COPYING/NOTICE file of the bundled packages' dist-info as
+  `<label>-<path below dist-info>` (numpy ships one per bundled library); PySide6 wheels only reference the
+  commercial licence, so the LGPL/GPL texts come from `licenses/`. Python's LICENSE.txt and the OFL are copied too.
+  `THIRD_PARTY_NOTICES.txt` names those files — update both when a dependency is added.
+- Installer (`installer/YolongPDF.iss`, UTF-8 **with BOM** for the Korean messages, own AppId — never change it again):
+  per-user or all-users without admin, Korean/English, the setup language is written to the QSettings key
+  `HKCU\Software\Yolong PDF Reader\Yolong PDF Reader\language` (only if missing, and not when an earlier name's
+  key already has a language: `NoPrevLanguage`), optional task "Open with" for .pdf (ProgID
+  `YolongPDF.Document` + RegisteredApplications Capabilities; Windows lets only the user pick the default app).
+  Uninstall removes only the Capabilities key, not `Software\Yolong PDF Reader\Yolong PDF Reader` (user settings).
+  `[InstallDelete]` clears `{app}\_internal` so files dropped by a newer build don't linger.
+- Name "Yolong PDF Reader" (session 13; before: "Yolong PDF"): title bar/About (`APP_NAME`), translations,
+  exe `Yolong PDF Reader.exe`, folder `dist\Yolong PDF Reader` and `{autopf}\Yolong PDF Reader`, QSettings org/app
+  (`main.py`, `app/settings.py`), Capabilities key, RegisteredApplications value. Setup/zip files are
+  `Yolong-PDF-Reader-<ver>-…` (GitHub turns spaces in asset names into dots). Kept: the **AppId** (so it upgrades
+  "Yolong PDF" in place of a second install), the ProgID (no spaces allowed), the repo and the .iss name.
+  Upgrading from "Yolong PDF" (`PrevName`/`PrevExe`/`PrevCapKey` in the .iss): `UsePreviousAppDir=no` installs into
+  the new folder; `[InstallDelete]` removes the old exe, the old default folder (only if it holds `Yolong PDF.exe`:
+  `PrevDirIsOurs`) and the old Start menu/desktop shortcuts; `[Registry]` deletes the old Capabilities key,
+  RegisteredApplications value and `Applications\Yolong PDF.exe`. Settings: `Settings()` runs `migrate()` for each
+  of `OLD_NAMES` ("Yolong PDF", then "YolongPDF"; values already in the new key win, so the newest old key goes
+  first), then `remove_old_key(software, name)` deletes `HKCU\Software\<name>` once nothing is left in it.
+  The first, withdrawn 1.0.0 build ("YolongPDF") used AppId {11D75193-…}: setup refuses to run while that version
+  is installed (`[Code]` checks its uninstall key, `OldVersion` message).
+
+### PageView notes
+- On open, `page_sizes()` reads every page size (1000 pages ≈ 30 ms). If thousands of pages get slow, estimate and correct lazily.
+- Continuous/two-page: the current page comes from the scroll position (40% down the viewport). Single page: one more wheel notch at the edge → turn the page.
+- Fit is based on the current page (row). Zoom changes keep the page under the anchor in place.
+- Tabs: one PageView per tab (holds document, page, zoom, fit, view mode). One render worker per window →
+  on tab switch `worker.set_document()` bumps the generation and only the current tab gets `set_active(gen)`. Inactive tabs
+  stop requesting and shrink their cache to 16 MB. Toolbar/status bar react only to signals from the current tab. Thumbnails and
+  outline are refilled on switch. A new tab's fit and view mode default to the last used settings.
+- Search: `PdfDocument.search_page()` (rotation-aware coordinates) → `SearchJob` searches on a thread with a reopened document;
+  results reach the UI via signal + job_id (stale results dropped). State lives in `PageView.search_state`, highlights in paintEvent.
+  Closing the bar with Esc clears the current tab's search. Text export runs synchronously on the UI thread (wait cursor).
+- Editing (session 5): the source PDF is never modified; only `PdfDocument.pages` (immutable tuple of PageRef(src, rot)) changes.
+  Rendering uses `Matrix.prerotate(rot)`; sizes swap width/height for rot 90/270; outline and search coordinates follow the list.
+  **Why**: Undo is exact (deleted pages remain in the source), and the file on disk is unchanged until saving, so
+  the render worker and search thread just `reopen()` the file and receive the list (no byte serialization).
+  After an edit `MainWindow._after_edit` bumps the generation with `worker.set_document(doc)` and rebuilds
+  PageView `reload_document()`, thumbnails, outline and search (searches again).
+- Saving: reopen the source, `select()` + `set_rotation` → write to a temp file in the same folder (keep encryption with
+  `PDF_ENCRYPT_KEEP`; select cleans up the outline) → because of Windows file locking, close the copies' handles with
+  `search_bar.release()` and `worker.release()`, then `os.replace`. On failure, reopen the untouched original and keep the edit state.
+  After saving the undo history is cleared (page numbers now refer to the new file). The saved result matches the on-screen layout,
+  so the view cache is kept.
+- Merging / blank / extract (session 6): `PageRef(src, rot, source=0, size=None)`. `source` = index into
+  `PdfDocument._sources` (immutable tuple of (path, password), 0 = the file itself; `_docs` holds the handles).
+  Inserted files are opened with `MainWindow._open_document` (same password dialog as opening) and adopted by
+  `add_source()` (same path → same id). Ids are never dropped before saving, so `InsertCmd` Undo/Redo is exact;
+  `reopen()` copies open every source. Blank page = `source == BLANK (-1)` with `size` (w, h before rot) in the
+  PageRef. **Why**: no content means no file is needed; keeping the size in the immutable ref means reopen copies
+  and saving need no extra state (render = white buffer, text/search empty). Outline comes from source 0 only.
+  Save: only source-0 pages → old `select()` path (encryption kept); otherwise `_build()` makes a new PDF
+  (`insert_pdf` per run of consecutive pages, `new_page` for blanks, rotation, metadata, source-0 outline remapped)
+  and, if the original was encrypted, re-encrypts with AES-256 using the entered password. Same temp file +
+  `os.replace` + `release()` flow. `export_pages()` uses `_build()` on the selection (not encrypted, refuses open
+  source files). Insert position: after the thumbnail selection, otherwise the end; blank page: after the target
+  pages, same size as the last one. PDFs dropped on the thumbnails emit `insertFiles(paths, pos)`.
+  Dialogs replaced in tests: `ask_insert_paths()`, `ask_extract_path()`.
+- Highlighter (session 7): `PageRef.annots` = immutable tuple of `Highlight(rects, color)`, one rect per text line,
+  in **unrotated source page coordinates** (the space of `get_text("words")` and of PDF annotation quads).
+  **Why on the PageRef, not a separate map**: rotate/move/delete/insert carry the annotations for free with no
+  index remapping, Undo of page edits stays exact, and `reopen()` copies receive them with the page list. **Why
+  unrotated coordinates**: rotation never needs a coordinate change, and saving adds them as-is to the output page.
+  Display <-> source uses `_display_matrix(page, rot)` (page rotation + extra rot, shifted to origin; also used by search).
+  Selection: drag start/end → nearest words → every word in between (reading order), merged per line; a click on
+  empty space selects nothing. Rendering adds the highlights as real annots to the in-memory page, renders, and
+  deletes them again (preview = exact saved look; the file is untouched). Saving: `_add_annots()` after the
+  rotations in both the `select()` path and `_build()` (so `export_pages()` too). After saving they are ordinary
+  annots of the file (not editable by us yet). `AnnotCmd(page, annots)` replaces one page's tuple (add/delete).
+  UI: Annotate menu + toolbar button (Ctrl+H, color drop-down, color saved in settings, choosing a color turns the
+  tool on); the tool is window-wide. Right-click on a highlight → delete. Annotation edits and their Undo/Redo use
+  the light refresh `_after_annot` (new worker generation, `PageView.invalidate_pages()` keeps the old image until
+  the new render arrives, `ThumbnailPanel.refresh_pages()`), so the scroll position does not jump.
+- Text notes (session 8): `TextNote(pos, text, size, color, rotate)` in `PageRef.annots` next to highlights.
+  `pos` = baseline start of the first line in unrotated source coordinates; `rotate` = total display rotation
+  (page /Rotate + rot) when written, so the text reads upright there and turns with the page afterwards (like any
+  content). `rect()` comes from the font metrics (`Font.text_length`, ascender/descender, line height 1.3 x size).
+  **Written as page content, not FreeText annots** (tested in 1.28.2): MuPDF's FreeText appearance for Korean uses a
+  non-embedded "Batang" CID font (other viewers regenerate it from /DA = Helvetica → broken Korean) and ignores our
+  font file. `insert_text(fontfile=...)` works, but embeds the whole 2 MB font, and `doc.subset_fonts()` on the
+  output would also rewrite the user's own fonts; a subset font extracted back loses its cmap. So `_write_notes()`
+  writes all notes on scratch pages of the same (crop box) size, subsets only the scratch document, then places each
+  page with `show_pdf_page()` (≈ 25 KB per file). show_pdf_page clips to the *rotated* rect of a rotated page, so
+  both pages are placed unrotated and the target's rotation is restored afterwards. Downside: once saved the text
+  is ordinary content (not editable/removable, like saved highlights). Render: pages with notes are drawn from a
+  scratch copy (`insert_pdf` of the one page, or `new_page` for blanks) + `annotations.apply()` — exactly the saved
+  look, ~50 ms, source untouched; pages without notes keep the old fast path. Blank pages accept notes
+  (`PdfDocument._matrix(ref)` handles blanks). The font loads on first use (`annotations.font()`).
+  UI: Annotate menu/toolbar "Text" (Ctrl+T, color drop-down: black/red/blue/green, color and last size saved in
+  settings); exclusive with the highlighter. Click on empty space → `ask_note_text()` (multi-line + size dialog,
+  replaced in tests) → `add_note` (top-left at the click); click on a note → edit; drag from a note → move (dashed
+  preview); right-click → edit/delete. All via `AnnotCmd` + `_after_annot`. Missing font file → `notify()`.
+  **Licence (for THIRD_PARTY_NOTICES, session 11)**: NanumGothic, © 2010 NHN Corporation, SIL Open Font License 1.1
+  (from Google Fonts; full text in `resources/fonts/OFL.txt`, which must ship with the app). The font may not be
+  sold alone; Reserved Font Names: Nanum, NanumGothic and the other Nanum family names.
+- Annotations already in the file (session 8.5): the source is still never modified. `FileEdit(idx, color)` in
+  `PageRef.annots` deletes (color None) or recolors annotation `idx` of the source page, where idx = position in
+  `page.annots()`. **Why the position, not the xref**: it is the same in reopen() copies, after `select()` and after
+  `insert_pdf(annots=True)` (render copy and `_build()`), while xrefs change on copy. Annot rects/quads are in
+  unrotated coordinates like everything else. `PdfDocument.file_annots(index)` (cached per (source, page), cleared on
+  save) lists `FileAnnot(idx, kind, rects, color)` with edits applied; `file_annot_at()` hit-tests (quads for
+  markup); `edit_file_annot()` replaces any earlier FileEdit of the same idx (one AnnotCmd, undoable). Render:
+  pages with FileEdits use the scratch-copy path like notes (`needs_copy`); `annotations.apply()` performs the
+  edits first (snapshot of `page.annots()` so deletions don't shift positions), then adds new highlights/notes.
+  UI: right-click on a file annotation (when no unsaved one is hit) → delete, and for markup/shape types
+  (`RECOLOR_TYPES`) a color submenu with the highlighter colors. Recoloring calls `annot.update()`, so MuPDF
+  regenerates that annotation's appearance. Not done: moving or editing text of file annotations.
+- Printing (session 9): **QtPrintSupport, which ships in PySide6-Essentials 6.12** (`QtPrintSupport.pyd` +
+  `Qt6PrintSupport.dll`; on Windows the printer backend is built in, no plugin folder needed — it lists real printers
+  and "Microsoft Print to PDF"). **Why not `os.startfile(pdf, "print")`**: depends on whatever PDF program is the
+  default (may be missing or print with its own scaling), no range/copies dialog, and a temp file whose lifetime we
+  can't know. **Why not raw GDI**: more code for the same result. `app.printing` is imported only inside
+  `MainWindow.print_document()` (startup unchanged). Each page goes through `PdfDocument.render()` — the screen path —
+  at min(printer dpi, 300), so the page list, rotation, blank pages and all unsaved annotation edits print exactly as
+  shown; the image is fitted and centered on the printable area, and a page whose orientation differs from the paper
+  is turned 90°. Raster (not vector) keeps it to one code path; 300 dpi is plenty for text. Rendering runs on the UI
+  thread with a window-modal QProgressDialog (cancel → `printer.abort()`). Range: QPrintDialog's all / current page /
+  page range (`pages_to_print()`); copies and collation are left to the driver. File › Print (Ctrl+P, StandardKey.Print).
+  Tests replace `ask_print(printer, view)` and set the QPrinter to PdfFormat with an output file, so the real print
+  path runs without a printer.
+- Conversion (session 10): no new packages (pdf2docx would add opencv + numpy, so it moved to session 10.5).
+  `core.export.convert(doc, path, pages=None, progress=None)` picks the format from the extension and returns the
+  written paths ([] when cancelled). Images and pptx pictures use `PdfDocument.page_image()` (the screen render);
+  docx/xlsx read text from `PdfDocument.build(pages)`, so unsaved notes are included but highlights are not.
+  OOXML is written by hand with zipfile: docx = one paragraph per text block + page breaks; xlsx = one sheet per
+  `find_tables()` table, or one "Text" sheet if there are none; pptx = minimal master/layout/theme, one JPEG per
+  slide. Several images are named `name_001.png` by page number. UI: File › Convert, whole tab,
+  `ask_convert_path(view, fmt)` (replaced in tests), progress via `MainWindow._progress()` (shared with printing).
+- docx via pdf2docx (session 10.5): `core/export/word.py`, used when `pdf2docx` imports (`export.USE_PDF2DOCX`,
+  tests set it False to check the text-only writer). pdf2docx 0.5.13 is **MIT** (no longer GPL), needs
+  PyMuPDF>=1.26.7 (works with 1.28.2; install with `"PyMuPDF==1.28.2"` so pip keeps the pin) and adds opencv-headless
+  (126 MB), numpy (56 MB), fontTools, lxml, python-docx, fire, termcolor to the venv; imported only on the first Word
+  conversion (0.4 s), so startup is unchanged. Input = `build()` bytes via `Converter(stream=...)`, no temp file.
+  **Runs on a worker thread**: pdf2docx's `parse_document()` analyses the whole file with no progress hook, so on
+  the UI thread the window froze (hourglass). `export.prepare()` returns a `Job`; for pdf2docx the bytes are made in
+  prepare() on the UI thread, so `Job.run()` touches no PdfDocument (MuPDF handles are never shared between threads)
+  and `job.threaded` is True. `MainWindow._run_threaded()` starts a `threading.Thread`, the step callback only
+  writes the page index / reads a cancel flag, and a `processEvents` loop moves them to and from the progress dialog
+  (no Qt calls from the thread; cancel takes effect at the next page). Other formats render page by page and stay
+  on the UI thread (the progress dialog keeps the window alive between pages).
+  **Progress during the analysis too**: on a 280-page file the analysis alone took 3–4 minutes at 0%, which looked
+  like a hang. `write_docx` calls `cv.pages.parse(_Steps(cv.fitz_doc, step))` itself (= `parse_document()`):
+  `_Steps` proxies the PyMuPDF document and reports `step(i)` (or raises Cancelled) in `__getitem__`, which
+  pdf2docx uses to fetch each page there; iteration/other attributes go to the real document. So a pdf2docx Job has
+  `steps` = 2 x pages (`word.STEPS_PER_PAGE`; analysis 0..n-1, parsing n..2n-1) and cancel works in both phases.
+  `Job.steps` is the progress maximum for every format.
+  `Converter.convert()` has no progress/cancel hook, so `write_docx` runs `load_pages().parse_document()`, then each
+  page's `parse()` after `step(i)` (the `parse_pages()` loop; a failing page is skipped like `ignore_page_error`),
+  then `make_docx(BytesIO)`. **pdf2docx drops the text of pages with /Rotate 90 or 180**, so `upright()` redraws
+  rotated pages on an upright page of the displayed size with `show_pdf_page` (unrotated pages copied unchanged).
+  pdf2docx calls `logging.basicConfig(INFO)` on import → root level set to WARNING after import. Scanned pages come
+  out as pictures (no `err.no_text`). Packaging and licences: see "Distribution notes (session 11)".
+- Full check (session 12): scripted edge cases (crop-box offsets, /Rotate 90 sources, saving onto an inserted
+  source, huge pages, encrypted files) passed; three findings. (1) Images of several pages: the save dialog only
+  confirms `name.png`, so `convert_document()` asks `confirm_overwrite(paths)` (replaced in tests) when any
+  `name_001.png`, ... exists, and `write_images()` renders every page to a temp file and moves them all only at the
+  end (`export.write_temp()`), so a cancel or error never deletes or half-replaces existing files. (2) Saving or
+  extracting onto a file that **another tab** uses as an inserted source (source id > 0) is refused up front by
+  `MainWindow._warn_used_elsewhere()`. **Why refuse, not release the handle**: that tab's PageRefs point at page
+  numbers of the old file, so replacing it would silently change its pages (Windows refused the replace anyway with
+  a bare "WinError 5"). (3) Known limit, not fixed: a PDF with only an owner password (permission restrictions,
+  opens without asking) loses its restrictions when saved through `_build()` (merged/blank pages), because the
+  owner password is unknown; the `select()` path keeps them with `PDF_ENCRYPT_KEEP`.
+  Closing the window during a threaded Word conversion is safe: Qt drops close events for a window blocked by
+  the window-modal progress dialog, and closing that dialog cancels.
+- Hangul documents (session 12.5): MuPDF 1.28 opens **.hwpx** natively, but only as reflowable text (like HTML:
+  paragraphs and tables, not the original page layout; drawing-only files show blank pages). `PdfDocument._open()`
+  turns every non-PDF into an in-memory PDF (`_as_pdf`: `layout()` on A4 for reflowable files, then
+  `convert_to_pdf()`, bytes cached per (path, mtime, size) so reopen() copies don't convert again). **Why**: page
+  editing, `select()`/`insert_pdf()` saving, annotations, notes and `build()` (docx/xlsx conversion) all require a
+  PDF; before this, docx conversion of a .hwpx raised a bare RuntimeError that escaped `convert_document()`
+  silently (`build()` now wraps errors in DocumentError). `PdfDocument.converted` (extension is not .pdf): Save
+  becomes Save As, and the Save As name defaults to `<name>.pdf`, so the original is never overwritten with a PDF.
+  **.hwp**: MuPDF detects it but returns broken page rects and cannot render it, so since session 14 `core/hwp.py`
+  reads it (see ".hwp documents" below). Open/insert dialogs use `filter.open`; thumbnails accept every OPEN_EXTS.
+- Select and hand tools (session 12.5): `TOOL_SELECT` (default; replaces the old "no tool") and `TOOL_HAND` join
+  highlighter and text as four exclusive tools (`AnnotateMixin._set_tool`; unchecking any button falls back to
+  select). Select: the drag preview of the highlighter, kept as `PageView._selection` (page, start, end, display
+  rects) until the next click, tool change or `reload_document()`; `PdfDocument.selected_text()` =
+  `annotations.span_text(select_span(...))` (words of a line joined by spaces, lines by newlines). Edit > Copy
+  (Ctrl+C) -> `copy_selection()`; a focused QLineEdit still gets its own Ctrl+C (it overrides standard shortcuts).
+  **Per character** (highlighter too): `PdfDocument._page_words()` now caches `annotations.page_chars(page)`
+  (rawdict characters as (x0, y0, x1, y1, char, block, line, n), same tuple shape as get_text("words")) instead
+  of words. **Why**: a line without spaces (common in Korean) is one "word", so a highlight could only take the
+  whole line. `span_text()` joins characters directly (spaces are characters); `select_rects()` skips spaces so
+  highlights don't cover them.
+  Hand: press/move sets the scroll bars from the press position. Toolbar icons are drawn in app/annotate.py
+  (`select_icon`, `hand_icon`), not taken from another product.
+- Slideshow (session 12.6): View > Slideshow (F5) opens `ui.slideshow.Slideshow`, a frameless full-screen window
+  on the main window's screen, from the current page. Pages go through `PdfDocument.render()` on the UI thread at
+  the screen size (edits and unsaved annotations show); the next page is rendered ahead after each paint, at most
+  three images kept. **Why not a PageView in single-page mode**: no toolbar/scroll/cache machinery is needed, and
+  the shared render worker stays with the window's tab. Next: Right/Down/PageDown/Space/Enter, click, wheel down;
+  previous: Left/Up/PageUp/Backspace, right-click, wheel up; Home/End; Esc or going past the last page ends it.
+  The cursor hides after 2 s without moving. `finished(page)` -> the tab goes to the last page shown.
+- Target pages: the thumbnail selection if the thumbnail panel is visible, otherwise the current page. Modified tabs show ` *` in
+  the title; closing asks via `confirm_save()` (tests replace this method and `ask_save_path()`); its box
+  (`save_question()`) relabels Qt's Save/Discard/Cancel as Windows' usual Save / Don't Save / Cancel (`btn.*` keys).
+- Shortcuts: F5 slideshow, F11 full screen, Ctrl+P print, Ctrl+H highlighter, Ctrl+T text, Ctrl+R/Ctrl+L rotate, Delete delete, Ctrl+Shift+↑/↓ move, Ctrl+Z/Ctrl+Y, Ctrl+S/Ctrl+Shift+S.
+- i18n: **every UI string goes through `tr("key")`** (`core/i18n.py`). Add new strings to both `KO` and `EN` with the same key
+  (`tests/test_i18n.py` checks keys and {placeholders} match). **Why not .ts/.qm**: it needs build tools such as lrelease,
+  and core's (Qt-free) ValueError messages must be translated the same way — which is also why the module lives in core.
+  The language is decided once in `MainWindow.__init__`: `Settings.language()` ("" = auto) → `system_language()`
+  (ko if the QLocale is Korean, otherwise en). Changing it in View › Language saves it and shows a "applies after restart"
+  notice (`notify()`, replaced in tests) — no live re-translation. For Korean, `qtbase_ko.qm` (bundled with PySide6) is installed
+  so Qt's standard buttons and file dialogs are Korean too. Tests that assert UI strings pin the language with `set_language(...)`
+  (`test_search.py` uses English).
+- More languages (session 12.7): ja, zh_CN, zh_TW, de, fr, es, ru, mn live in `core/locales/<code>.py` (`STRINGS`,
+  same keys as EN; `test_i18n` checks keys and placeholders for every language) and are imported only by
+  `i18n.table()` for the chosen language, so startup and memory stay as before. Lookup: language → EN → KO → key.
+  `match_locale()` maps the system locale (zh TW/HK/MO/Hant → zh_TW, other zh → zh_CN, unsupported → en).
+  PyInstaller cannot see the dynamic import → `--collect-submodules core.locales` in build_exe.bat. Qt's own dialogs
+  use `qtbase_<lang>.qm` (shipped for all but mn). Installer: official Inno Setup languages ja/de/fr/es/ru get their
+  setup language and LangCode; Chinese/Mongolian users get the English setup, whose LangCode is empty, so the app
+  follows Windows. **Note fonts**: NanumGothic (Google Fonts build) has only Hangul + basic Latin, so accented
+  Latin and Cyrillic (incl. Mongolian өү) were blank. `annotations.runs()` splits each line into per-font runs
+  (NanumGothic first, else Noto Sans, 0.6 MB, OFL) and `_write_note()` writes run by run, line by line along
+  `Matrix(-rotate)`; both fonts are subset like before. **CJK is not covered** (a CJK font adds 5–15 MB): after
+  adding/editing a note, `missing_chars()` → `notify(msg.note_missing_glyphs)`; the note is still added.
+
+- Last position per file (session 14), **off by default** (View > Remember Last Page, `Settings.remember_page()`;
+  while off nothing is read or stored, so no list of read files is kept): `Settings.position()/set_position()` keep `[path, page, zoom]` for the
+  last 100 files as one JSON string (key `positions`; path compared with normcase). zoom is stored only when the
+  tab was zoomed by hand (fit none), otherwise 0 and the tab keeps the usual default fit. Written by
+  `MainWindow._remember_position()` in `close_tab()` and `closeEvent()`; `open_path()` calls `_restore_position()`
+  after `_add_tab()` (set_zoom, then go_to; page clamped if the file has fewer pages now). View mode stays global.
+
+- Full screen reading mode (session 14): View > Full Screen (F11, checkable `a_fullscreen`). Unlike the slideshow
+  it keeps the current tab's PageView (scrolling, view mode, zoom, tools): `set_full_screen()` (app/chrome.py) hides the
+  toolbar, status bar, tab bar and side panel and calls `showFullScreen()`; leaving restores them and
+  maximized/normal (`_full_state`). F11 again or Esc (`ChromeMixin.keyPressEvent`; Esc the page view doesn't
+  use reaches the window, the find bar keeps its own Esc) returns; `closeEvent` leaves it first so the normal
+  geometry is saved. Hiding the side panel here is not saved to settings. **Why `addActions(_menu_actions())`**:
+  shortcuts of actions that live only in a hidden menu bar stop working, so the window owns every menu action.
+- Compact window (session 14, app/chrome.py): a PDF viewer should give the pages as much height as possible
+  (about 80 px more than before at the same window size). (1) The menu bar is hidden by default (View > Menu Bar,
+  `Settings.menu_bar()`, shows it permanently and hides the ☰ button and its separator; full screen still hides it); `main_menu` behind the
+  ☰ button (first in the toolbar, `menu_button`, InstantPopup without the indicator arrow) holds the same QMenu
+  objects. Alt alone (`keyReleaseEvent`, only if no other key came between) or Alt + a menu's access key
+  (`_menu_for_key`) shows the menu bar with that menu open, and `aboutToHide` of a top menu hides the bar again
+  once no top menu is open (QTimer 0, so arrow keys moving to the next menu keep it). Shortcuts work because the
+  window owns all menu actions. (2) `tabs.setTabBarAutoHide(True)`: the tab bar only for 2+ documents (the title bar
+  names the file). (3) Status bar off by default (View > Status Bar, `Settings.status_bar()`); page and zoom are in
+  the toolbar anyway, and while it is hidden `QStatusBar.messageChanged` shows its messages in `toast` (a QLabel
+  over the bottom left of the page area), so no call site changed. **Why not a custom title bar** (menu/toolbar in
+  the title bar, about 30 px more): window dragging, edge resizing, double-click maximize and Windows 11 snap
+  layouts would have to be reimplemented with native messages — more code and per-Windows-version risk.
+- Images → PDF (session 14): png/jpg/bmp/gif/tif open and insert like .hwpx (`core.formats.IMAGE_EXTS`, open
+  filter, thumbnail drops): `_as_pdf()` converts, then `_fit_a4()` places each image page on a page that fits A4
+  (portrait or landscape like the image) with `show_pdf_page` (original image data kept, no re-encoding).
+  **Why scale**: MuPDF makes a page of the image's size at its dpi (a 4000 x 3000 photo at 72 dpi is 55 inches
+  wide), which dwarfs A4 pages in continuous view and after inserting. Several images → one PDF: open the first,
+  then Page > Insert (or drop on the thumbnails) the rest; Save goes to a new .pdf (`converted`).
+- Night mode (session 14): View > Night Mode (`Settings.night()`, every tab, new tabs follow). PageView paints each
+  page, then fills its rect with `NIGHT` (#e0e0e0) in Difference composition: paper → #1f1f1f, text → #e0e0e0.
+  **Why at paint time**: one fill per visible page, no change to the render cache, worker, printing or saving;
+  overlays (search hits, selection, drag preview) are drawn afterwards in their normal colors. Thumbnails and the
+  slideshow keep the real colors.
+- Save with Password (session 14): File > Save with Password asks `ask_doc_password()` (ProtectDialog: new
+  password twice, or "save without a password" when the file has one; replaced in tests), then the Save As path,
+  then `save(view, path, password)` → `PdfDocument.save(path, password)`: None keeps the protection (plain
+  Save/Save As, as before), "" writes `PDF_ENCRYPT_NONE`, other text AES-256 with that text as user and owner
+  password (`_encryption()`; whoever can open it may do everything — permission flags are left out because other
+  viewers often ignore them). Both save paths (select() and `_build()`) take it; afterwards the document's source
+  0 password is the new one, so reopen() copies (render, search) and later saves keep working.
+  `PdfDocument.has_password` = the file needed a password to open.
+- Thumbnail size (session 14): Ctrl+wheel on the thumbnails or their context menu (Thumbnail Size › Larger /
+  Smaller / Default) steps through `THUMB_SIZES` (heights 90–330, width 110/150 of it). **Not saved**: every start
+  uses the default 150 (the user's choice). `set_thumb_size()` keeps rendered icons until the visible ones are
+  rendered again at the new size, scales the loaded-thumbnail cap by area (same memory), and emits `widthWanted`
+  so the window widens/narrows the dock (`resizeDocks`). Still one column (no grid when the panel is wide).
+
+- Watermark (session 14): Page > Watermark... / Remove Watermark. `Watermark(center, text, size, color, opacity,
+  angle, rotate)` in `PageRef.annots`, at most one per page (adding replaces the unsaved one), so it follows page
+  moves/deletes like notes. center = page center in unrotated source coordinates, `rotate` = total display rotation
+  when added, `angle` 45 (rising diagonal) or 0 as seen on screen; size 0 in the dialog = `auto_size()` (80 % of
+  the page width or of the longest centered diagonal, capped at a quarter of the shorter side), resolved when
+  added. Written as page content on the notes' scratch page (`_write_notes`, same font subset) but with a
+  **TextWriter**: it gives fill opacity and any angle (`morph=(center, Matrix(angle - rotate))`), which
+  `insert_text` can't (90° steps only). Render via the scratch-copy path (`needs_copy`). `PagesAnnotCmd({page:
+  annots})` = one undo step for all target pages; `AnnotCmd.pages` lets `_history_step` give it the light refresh
+  (`_after_annot` takes a list). Not clickable (`contains()` False); once saved it is ordinary content. Dialog
+  (`WatermarkDialog`, Qt only; gets `preview(spec) -> QImage` and `parse(text)` callbacks): text, size (auto or
+  8–300), color (`WM_COLORS` gray/red/blue/black + Other color... → QColorDialog), opacity 10–100 % (slider +
+  spin box, default 30 %), angle, pages (all / current / selected thumbnails when 2+ / range via
+  `page_ops.parse_range("2-5, 7")`, red error text), preview of the current page (`preview_watermark()`,
+  debounced 150 ms). Last settings in `Settings.watermark()` (JSON). Tests replace `ask_watermark(view)`.
+  Image watermark (dialog "Type: Text / Image", Browse... → `ask_image_path()`, size 10–100 % of the page width,
+  also capped by the height): `ImageWatermark(center, image, size, opacity, rotate)`, size = display w x h,
+  `image` = the file's bytes, read by `MainWindow._watermark_data()` (dialog/settings keep the path) and reused
+  as one bytes object for every page, so PageRefs stay light and Undo is exact even if the file is moved later.
+  Horizontal only. PDF images have no opacity of their own, so `wm_pixmap()` multiplies the alpha channel by the
+  opacity (`bytes.translate`, fast; no alpha → added; CMYK → RGB; halved until ≤ 2000 px; small cache) and
+  `insert_image(pixmap=..., rotate=page rotation)` stands it upright on rotated pages; the scratch document
+  inserts each (image, opacity) once and reuses its xref, so a saved file holds the image once.
+  `WATERMARKS = (Watermark, ImageWatermark)`; `add_watermark(pages, **spec)` → `make_any_watermark()` by `kind`.
+
+- .hwp documents (session 14; goal: read them on PCs without Hancom Office): `core/hwp.py` (standard library
+  only; no olefile) reads the OLE compound file itself (`Cfb`: FAT/DIFAT, directory tree, mini stream), the
+  `FileHeader` flags (bit 0 compressed = raw deflate, bit 1 password → `err.hwp_password`, bit 2 distribution
+  document → `err.hwp_distribution`; pre-5.0 or damaged files → `err.hwp_unsupported`, every parse error is
+  wrapped) and `BodyText/Section*` records (header: tag 10 bits, level 10 bits, size 12 bits, 0xFFF = 32-bit size
+  follows), nested into a tree by level. PARA_TEXT is UTF-16LE with control characters (0/10/13/24–31 one unit,
+  10 = line break; the others 8 units, 9 = tab). A table is a CTRL_HEADER with id "tbl " (stored reversed)
+  holding TABLE, then per cell a LIST_HEADER (col, row, colspan, rowspan at offset 8) followed by the cell's
+  paragraphs → HTML colspan/rowspan; nested tables and text boxes ("gso ") recurse; headers/footers and notes
+  are skipped. PARA_HEADER byte 11 bit 0x04/0x08 (page/column break) → `PAGE_BREAK`
+  (`<div style="page-break-after">`; **MuPDF ignores page-break-before**). The HTML goes to
+  `pymupdf.open("html", ...)` and through `_as_pdf()` like .hwpx (A4 layout, cached bytes; `_as_pdf` takes an
+  opener function, so a cached file is not parsed again). Measured on real files: ~10 ms parse, ~180 ms to PDF.
+  Not read: pictures (BinData), character styles (bold/size), equations, charts, original page layout. Tests
+  build .hwp files with their own minimal compound-file writer (`tests/test_hwp.py`).
+
+## Known bugs / fixes (session 13)
+- Render worker: `set_document()` clears `_current`; otherwise a page being rendered for the old generation
+  made `request()` skip the same page for the new one (a new highlight/note stayed invisible until scrolling).
+- PageView: a drag whose page left the layout (single-page view turned the page, or pages edited mid-drag)
+  raised on every mouse move and never ended; now `_cancel_drag()` (also on `set_document`/`reload_document`).
+- Save: `SearchBar` keeps cancelled jobs and `release()`/`wait_cancelled()` joins them, and the render worker
+  gets 30 s, so no thread still holds the file at `os.replace` (WinError 5).
+- Save: the saved file is reopened with `_open_retry()` (virus scanners may hold a new file briefly) before the
+  other handles are closed, so a failure no longer leaves closed handles behind.
+- `_as_pdf` cache (.hwpx) guarded by a lock (UI, render and search threads).
+
+## Roadmap / progress
+| Session | Content | Status |
+|---|---|---|
+| 1 | Basic viewer: skeleton, main window, open (dialog, D&D, arguments), recent files, password PDFs, zoom/fit, page navigation | ✅ Done |
+| 2 | Continuous scroll, view modes (continuous/single/two pages + cover), background rendering, thumbnail and outline panels (F4) | ✅ Done |
+| 3 | Multiple documents in tabs (open several files, same file reuses its tab, Ctrl+W/Ctrl+Tab) | ✅ Done |
+| 4 | Search (find bar, highlights, per-tab state), save as text | ✅ Done |
+| 5 | Rotate, delete, move pages (thumbnail multi-select, context menu, drag), Undo/Redo, Save/Save As, save prompt on close | ✅ Done |
+| 5.5 | i18n (Korean/English): `core/i18n.py` dictionaries and `tr()`, View › Language (applies after restart), system locale default; English-only source | ✅ Done |
+| 6 | Merge (insert PDFs via Page menu or drop on thumbnails, source ids in PageRef, insert_pdf on save), extract pages (selection → new PDF), insert blank page, all undoable | ✅ Done |
+| 7 | Highlighter: drag to select text, 5 colors, delete via right-click, undoable, follows page edits, saved as real highlight annots (also export) | ✅ Done |
+| 8 | Text notes: click to add (NanumGothic, size/color), click to edit, drag to move, delete via right-click, undoable, saved as content with a font subset (rotation-aware, also export/blank pages) | ✅ Done |
+| 8.5 | Annotations already in the file: delete any (right-click), recolor markup/shapes, undoable, saved/exported | ✅ Done |
+| 9 | Printing: File › Print (Ctrl+P), all/current/range, prints the edited view (rotation, blank pages, unsaved annotations) via QtPrintSupport | ✅ Done |
+| 10 | Conversion, no new dependencies: File › Convert → PNG/JPEG (one file per page), docx (text), xlsx (tables via find_tables), pptx (page images); edits included | ✅ Done |
+| 10.5 | docx via pdf2docx 0.5.13 (layout, fonts, tables, pictures; MIT), per-page progress/cancel, rotated pages redrawn upright, text-only fallback when not installed | ✅ Done |
+| 11 | Release prep: icon, build_exe/build_installer, Inno Setup (.pdf "Open with"), THIRD_PARTY_NOTICES + licence collection, GitHub Actions release on tags, README | ✅ Done (exe build by the user) |
+| 12 | Full check and bug fixes: image conversion asks before overwriting numbered files and keeps them on cancel; clear refusal when saving/extracting onto a file inserted in another tab | ✅ Done |
+| 12.5 | Hangul documents: open .hwpx (in-memory A4 PDF copy; save as new PDF, conversion works), clear message for .hwp; new app icon; highlighter/text toolbar buttons show a drawn icon (marker / "T" in the current color, `marker_icon`/`text_icon` in app/annotate.py) (icon only; the name and shortcut are in the tooltip); select tool (default: drag to select text, Edit > Copy / Ctrl+C) and hand tool (drag to scroll) before the highlighter; text selection and highlights per character, not per word | ✅ Done |
+| 12.6 | Slideshow: View > Slideshow (F5), full screen from the current page, keys/click/wheel to move, Esc ends and returns to the last page shown | ✅ Done |
+| 12.7 | UI in 8 more languages (ja, zh_CN, zh_TW, de, fr, es, ru, mn; lazy `core/locales`), installer languages, Noto Sans fallback for note text (accented Latin, Cyrillic), warning for characters no note font has (CJK) | ✅ Done |
+| 13 | Bug fixes from real use and a code review (see "Known bugs / fixes"); renamed to "Yolong PDF Reader"; v1.0.0 released | ✅ Done |
+| 14 | Thumbnail size (Ctrl+wheel / context menu, not saved); Save with Password (AES-256, or remove a password); images → PDF (open/insert png, jpg, ... fitted to A4); night mode; option (off by default) to reopen a file at its last page (and hand-set zoom), remembered for 100 files; toolbar buttons for continuous / single / two pages (drawn icons, same actions as View menu); zoom in/out buttons show a magnifier +/- icon, fit width/page a page with ↔ / ↕; checked toolbar buttons light gray (`TOOLBAR_STYLE` in app/main_window.py); full screen reading mode (F11); slideshow, full screen and recent files (drop-down after Open) toolbar buttons; text and image watermark (color, opacity, angle, pages, live preview); open .hwp 5 documents (text and tables, no Hancom Office needed); compact window: ☰ Menu button with hidden menu bar (Alt shows it, View > Menu Bar to keep it), tab bar only for 2+ documents, status bar off by default | ✅ Done |

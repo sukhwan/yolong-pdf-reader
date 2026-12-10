@@ -1,0 +1,71 @@
+# Yolong PDF Reader
+
+A lightweight, ad-free PDF viewer for Windows.
+
+- Fast startup, smooth zooming and page turning; continuous, single-page and two-page views
+- **No network access**: no ads, no telemetry, no auto-update
+- **Views Hangul documents (HWP and HWPX)** — no Hancom Office needed. Text and tables are shown on A4 pages
+  and can be saved as PDF or converted like any PDF. (The original page layout and pictures in .hwp files are not
+  reproduced; password-protected and distribution .hwp files can't be opened.)
+- Several documents in tabs, thumbnails and outline (F4), search (Ctrl+F), password-protected PDFs
+- Page editing: rotate, delete, move, insert other PDFs or blank pages, extract pages, undo/redo
+- Annotations: highlighter, text notes (Korean, Latin and Cyrillic fonts included), delete or recolor existing annotations
+- Print what you see, including unsaved edits (Ctrl+P)
+- Convert to PNG/JPEG, Word (docx), Excel (tables) and PowerPoint (page images)
+- UI in Korean, English, Japanese, Simplified/Traditional Chinese, German, French, Spanish, Russian and Mongolian (follows the system language; change it in View › Language)
+
+## Install
+
+Download `Yolong-PDF-Reader-<version>-Setup.exe` from the
+[Releases](https://github.com/sukhwan/yolong-pdf-reader/releases) page. No administrator rights are needed.
+The setup can add Yolong PDF Reader to the "Open with" list for PDF files; choose it as the default PDF app in
+Windows Settings › Apps › Default apps.
+
+## Running (development)
+
+```powershell
+py -3.14 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+run.bat
+```
+
+You can also pass a file as an argument, e.g. `run.bat file.pdf`.
+Tests: `.venv\Scripts\python -m unittest`.
+
+## Building
+
+```powershell
+.venv\Scripts\python -m pip install pyinstaller==6.22.3
+build_exe.bat
+build_installer.bat
+```
+
+`build_exe.bat` makes `dist\Yolong PDF Reader\` (a folder build, so the Qt libraries stay replaceable) with the
+license files; `build_installer.bat` packs it with [Inno Setup 6](https://jrsoftware.org/isinfo.php) into
+`dist\Yolong-PDF-Reader-<version>-Setup.exe` (version = `APP_VERSION` in `app/main_window.py`).
+On GitHub every push builds the program; pushing a tag such as `v1.0.0` creates a release with the setup
+and a zip attached. The icon is made by `tools\make_icon.py`.
+
+## Shortcuts
+
+| Action | Keys |
+|---|---|
+| Open / Close tab / Next tab | Ctrl+O / Ctrl+W / Ctrl+Tab |
+| Save / Save as / Print | Ctrl+S / Ctrl+Shift+S / Ctrl+P |
+| Find / Next / Previous | Ctrl+F / F3 / Shift+F3 |
+| Side panel (thumbnails, outline) | F4 |
+| Zoom in / out | Ctrl++ / Ctrl+-, Ctrl+Wheel |
+| Actual size / Fit width / Fit page | Ctrl+1 / Ctrl+2 / Ctrl+0 |
+| Previous / Next page | PgUp / PgDn, ← / →, Ctrl+PgUp / Ctrl+PgDn |
+| First / Last / Go to page | Home / End / Ctrl+G |
+| Rotate right / left, Delete pages | Ctrl+R / Ctrl+L, Delete |
+| Move pages up / down | Ctrl+Shift+↑ / Ctrl+Shift+↓ |
+| Undo / Redo | Ctrl+Z / Ctrl+Y |
+| Highlighter / Text note | Ctrl+H / Ctrl+T |
+
+## License
+
+GNU AGPL v3 — [LICENSE](LICENSE). PDF engine [PyMuPDF](https://github.com/pymupdf/PyMuPDF) (AGPL),
+UI [Qt for Python](https://www.qt.io/qt-for-python) (LGPL), Word conversion
+[pdf2docx](https://github.com/ArtifexSoftware/pdf2docx) (MIT), note fonts NanumGothic and Noto Sans (SIL OFL 1.1).
+All bundled components: [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).

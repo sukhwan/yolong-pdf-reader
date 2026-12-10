@@ -1,0 +1,191 @@
+"""PageView integration tests (run offscreen, without a display)."""
+import os
+import tempfile
+import time
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pymupdf
+from PySide6.QtWidgets import QApplication
+
+from core.document import PdfDocument
+from core.layout import MODE_CONTINUOUS, MODE_SINGLE, MODE_TWO
+from ui.page_view import FIT_PAGE, FIT_WIDTH, MARGIN, PageView
+from ui.render_worker import RenderWorker
+from ui.thumbnail_panel import ThumbnailPanel
+
+app = QApplication.instance() or QApplication([])
+
+
+def pump(seconds=0.0):
+    end = time.monotonic() + seconds
+    while True:
+        app.processEvents()
+        if time.monotonic() >= end:
+            break
+        time.sleep(0.005)
+
+
+class PageViewTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.pdf = os.path.join(cls.tmp.name, "big.pdf")
+        d = pymupdf.open()
+        for i in range(300):
+            d.new_page(width=595, height=842).insert_text((72, 72), f"Page {i + 1}")
+        d.save(cls.pdf)
+        d.close()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        self.doc = PdfDocument(self.pdf)
+        self.worker = RenderWorker()
+        self.view = PageView(self.worker)
+        self.view.resize(800, 600)
+        self.view.show()
+        self.view.set_document(self.doc)
+        self.view.set_active(self.worker.set_document(self.doc))
+        pump(0.05)
+
+    def tearDown(self):
+        self.worker.stop()
+        self.view.close()
+        self.doc.close()
+
+    def test_continuous_scroll_tracks_page_and_bounds_memory(self):
+        v = self.view
+        v.set_view_mode(MODE_CONTINUOUS)
+        v.set_fit_mode(FIT_WIDTH)
+        bar = v.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 100 * 600)
+        v._cache._budget = 30 * 1024 * 1024
+        for value in range(0, bar.maximum(), bar.maximum() // 60):
+            bar.setValue(value)
+            pump(0.01)
+        pump(0.3)
+        self.assertLessEqual(v.cache_bytes(), 30 * 1024 * 1024)
+        self.assertGreater(v.page(), 200)
+        bar.setValue(bar.maximum())
+        pump()
+        self.assertEqual(v.page(), 299)
+
+    def test_visible_pages_get_rendered(self):
+        v = self.view
+        v.go_to(150)
+        deadline = time.monotonic() + 5
+        while v._cache.get((150, v._zoom_key())) is None and time.monotonic() < deadline:
+            pump(0.02)
+        self.assertIsNotNone(v._cache.get((150, v._zoom_key())))
+
+    def test_go_to_scrolls(self):
+        v = self.view
+        v.set_view_mode(MODE_CONTINUOUS)
+        v.go_to(42)
+        self.assertEqual(v.page(), 42)
+        self.assertEqual(v.verticalScrollBar().value(),
+                         round(v._lay().rects[42][1] - MARGIN))
+
+    def test_fit_in_all_modes(self):
+        v = self.view
+        vw, vh = v.viewport().width(), v.viewport().height()
+        for mode in (MODE_CONTINUOUS, MODE_SINGLE, MODE_TWO):
+            v.set_view_mode(mode, cover=False)
+            v.set_fit_mode(FIT_WIDTH)
+            self.assertLessEqual(v._lay().width, vw + 1, mode)
+            self.assertGreater(v._lay().width, vw - 4, mode)
+            v.set_fit_mode(FIT_PAGE)
+            x, y, w, h = v._lay().rects[v.page()]
+            self.assertLessEqual(h, vh - 2 * MARGIN + 1, mode)
+            v.set_zoom(2.0)
+            self.assertAlmostEqual(v.zoom(), 2.0)
+            self.assertAlmostEqual(v._lay().rects[v.page()][2], 595 * 2.0)
+
+    def test_two_page_navigation(self):
+        v = self.view
+        v.set_view_mode(MODE_TWO, cover=True)
+        v.go_to(0)
+        v.next_page()
+        self.assertEqual(v.page(), 1)
+        v.next_page()
+        self.assertEqual(v.page(), 3)
+        v.go_to(4)
+        v.prev_page()
+        self.assertEqual(v.page(), 3)
+        v.prev_page()
+        self.assertEqual(v.page(), 1)
+
+    def test_request_after_new_generation_is_not_skipped(self):
+        """A page being rendered for the old generation must be rendered again for the new one."""
+        w = self.worker
+        w.stop()                                  # inspect the queue without the thread taking items
+        w._current = ("page", 5, 1000)            # an old-generation render of page 5 in progress
+        w.set_document(self.doc)                  # e.g. a highlight was added
+        w.request("page", [(5, 1.0, 1000)])
+        self.assertEqual(w._queues["page"], [(5, 1.0, 1000)])
+
+    def test_drag_ends_when_page_leaves_layout(self):
+        """Single-page view: turning the page during a drag cancels it instead of raising on every move."""
+        from PySide6.QtCore import QEvent, QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+
+        def mouse(kind, button, buttons):
+            pos = QPointF(200, 200)
+            return QMouseEvent(kind, pos, v.viewport().mapToGlobal(pos), button, buttons,
+                               Qt.KeyboardModifier.NoModifier)
+
+        v = self.view
+        v.set_view_mode(MODE_SINGLE)
+        v.go_to(10)
+        left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+        v.mousePressEvent(mouse(QEvent.Type.MouseButtonPress, left, left))
+        self.assertIsNotNone(v._drag)
+        v.go_to(11)                              # e.g. wheel past the edge while dragging
+        v.mouseMoveEvent(mouse(QEvent.Type.MouseMove, none, left))
+        self.assertIsNone(v._drag)
+        v.mouseReleaseEvent(mouse(QEvent.Type.MouseButtonRelease, left, none))
+        v.mousePressEvent(mouse(QEvent.Type.MouseButtonPress, left, left))
+        v.reload_document()                      # pages edited during a drag
+        self.assertIsNone(v._drag)
+
+    def test_single_mode_layout_has_one_page(self):
+        v = self.view
+        v.set_view_mode(MODE_SINGLE)
+        v.go_to(10)
+        self.assertEqual(list(v._lay().rects), [10])
+
+
+class ThumbnailTest(unittest.TestCase):
+    def test_thumbnails_render_lazily(self):
+        tmp = tempfile.TemporaryDirectory()
+        path = os.path.join(tmp.name, "t.pdf")
+        d = pymupdf.open()
+        for _ in range(200):
+            d.new_page()
+        d.save(path)
+        d.close()
+        doc = PdfDocument(path)
+        worker = RenderWorker()
+        panel = ThumbnailPanel(worker)
+        panel.resize(170, 500)
+        panel.show()
+        worker.set_document(doc)
+        panel.set_document(doc)
+        deadline = time.monotonic() + 5
+        while not panel._loaded and time.monotonic() < deadline:
+            pump(0.02)
+        pump(0.3)
+        self.assertIn(0, panel._loaded)
+        self.assertLess(len(panel._loaded), 30)  # only visible items + margin
+        worker.stop()
+        panel.close()
+        doc.close()
+        tmp.cleanup()
+
+
+if __name__ == "__main__":
+    unittest.main()

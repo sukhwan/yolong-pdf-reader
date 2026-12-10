@@ -1,0 +1,101 @@
+Yolong PDF Reader - Third-party software notices
+=========================================
+
+Yolong PDF Reader itself is distributed under the GNU Affero General Public License v3
+(see LICENSE). Source code: https://github.com/sukhwan/yolong-pdf-reader
+The Windows program ("Yolong PDF Reader.exe" and the files next to it) also contains the
+following third-party software, each under its own license. The license texts
+are in the "licenses" folder.
+
+
+1. PyMuPDF and MuPDF  (PDF engine)
+----------------------------------
+Copyright (C) Artifex Software, Inc.
+License: GNU Affero General Public License v3 (AGPL-3.0)
+         licenses/PyMuPDF-COPYING.txt
+https://github.com/pymupdf/PyMuPDF  -  https://mupdf.com
+MuPDF contains further libraries (for example FreeType, HarfBuzz, jbig2dec,
+libjpeg, Little CMS, OpenJPEG, zlib, Gumbo, Tesseract and Leptonica), listed
+with their licenses at https://mupdf.com/licensing and in the MuPDF sources.
+
+
+2. Qt 6 and Qt for Python (PySide6, Shiboken6)
+----------------------------------------------
+Copyright (C) The Qt Company Ltd. and other contributors.
+License: GNU Lesser General Public License v3 (LGPL-3.0-only)
+         licenses/LGPL-3.0.txt, licenses/GPL-3.0.txt
+
+Yolong PDF Reader uses Qt and PySide6 unmodified, as dynamically linked libraries
+(Qt6*.dll, pyside6*.dll, shiboken6*.dll and the PySide6 modules in the
+"_internal" folder). You may replace these libraries with your own compatible
+builds of the same Qt / PySide6 version (shown under Help > About).
+Source code:
+  Qt for Python : https://download.qt.io/official_releases/QtForPython/
+                  https://code.qt.io/cgit/pyside/pyside-setup.git/
+  Qt            : https://download.qt.io/official_releases/qt/
+If you cannot get the source code from these locations, open an issue at
+https://github.com/sukhwan/yolong-pdf-reader and a copy will be provided.
+Qt itself contains third-party components (for example libjpeg-turbo, libpng,
+zlib, FreeType, HarfBuzz, PCRE2, double-conversion). Their licenses are listed
+at https://doc.qt.io/qt-6/licenses-used-in-qt.html
+
+
+3. Python
+---------
+Copyright (c) 2001 Python Software Foundation. All rights reserved.
+License: Python Software Foundation License Version 2
+         licenses/Python-LICENSE.txt
+
+
+4. NanumGothic font  (text notes)
+---------------------------------
+Copyright (c) 2010 NHN Corporation. All rights reserved.
+License: SIL Open Font License 1.1  licenses/NanumGothic-OFL.txt
+         (also resources/fonts/OFL.txt next to the font file)
+Reserved Font Names: Nanum, NanumGothic and the other Nanum family names.
+The font may be bundled with software but may not be sold by itself.
+
+Noto Sans font  (text notes: accented Latin, Greek, Cyrillic)
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
+License: SIL Open Font License 1.1  licenses/NotoSans-OFL.txt
+         (also resources/fonts/NotoSans-OFL.txt next to the font file)
+
+
+5. Word conversion: pdf2docx and its dependencies
+-------------------------------------------------
+pdf2docx           Copyright (c) 2026 Artifex Software, Inc. MIT License.
+                   licenses/pdf2docx-LICENSE.txt
+python-docx        Copyright (c) Steve Canny. MIT License.
+                   licenses/python-docx-LICENSE.txt
+lxml               Copyright (c) Infrae and contributors. BSD-3-Clause.
+                   Contains libxml2 and libxslt (MIT License).
+                   licenses/lxml-LICENSE.txt, licenses/lxml-LICENSES.txt
+fontTools          Copyright (c) Just van Rossum and contributors. MIT License.
+                   licenses/fontTools-LICENSE.txt, fontTools-LICENSE.external.txt
+NumPy              Copyright (c) NumPy Developers. BSD-3-Clause.
+                   Bundled libraries (OpenBLAS, LAPACK, gfortran runtime with
+                   the GCC Runtime Library Exception, ...) and their licenses:
+                   licenses/numpy-*.txt, licenses/numpy-*.md
+OpenCV             (opencv-python-headless) OpenCV itself: Apache License 2.0,
+                   Copyright (c) OpenCV team; with its bundled components in
+                   licenses/OpenCV-LICENSE-3RD-PARTY.txt.
+                   The opencv-python packaging: Copyright (c) Olli-Pekka
+                   Heinisuo, MIT License, licenses/OpenCV-LICENSE.txt
+                   The FFmpeg video backend (opencv_videoio_ffmpeg*.dll) is NOT
+                   included: it is removed from the build because video is
+                   never used.
+fire               Copyright (c) Google Inc. Apache License 2.0.
+                   licenses/fire-LICENSE.txt
+termcolor          Copyright (c) 2008-2011 Volvox Development Team. MIT License.
+                   licenses/termcolor-COPYING.txt
+typing_extensions  Copyright (c) Python Software Foundation. PSF License.
+                   licenses/typing_extensions-LICENSE.txt
+
+
+6. PyInstaller bootloader
+-------------------------
+Copyright (c) 2010 PyInstaller Development Team.
+License: GNU General Public License v2 or later, with the PyInstaller
+bootloader exception, which allows the bootloader to be distributed with
+programs under any license.
+https://github.com/pyinstaller/pyinstaller/blob/develop/COPYING.txt

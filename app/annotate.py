@@ -1,0 +1,453 @@
+"""Highlighter (session 7) and text tool (session 8) UI for MainWindow, kept apart so main_window.py stays readable.
+
+The tool and color are window-wide (every tab's PageView gets set_tool). A finished drag adds a highlight to the
+document (core.annotations.AnnotCmd, undoable); right-click on a highlight offers to delete it.
+Annotation edits use a light refresh (_after_annot): bump the worker generation and re-render only that page,
+keeping the scroll position (the full _after_edit would jump to the page top and rebuild every panel).
+Text tool: a click on empty space asks for a new note (ask_note_text, replaced in tests), a click on a note edits
+it, a drag that starts on a note moves it. The two tools are exclusive.
+Annotations already in the file (session 8.5): right-click offers delete and, for markup/shapes, a new color.
+Select and hand tools (session 12.5): the four tools are exclusive; select is the default (also when a tool button
+is unchecked). Edit > Copy (Ctrl+C) copies the current tab's text selection.
+"""
+from __future__ import annotations
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QTransform
+from PySide6.QtWidgets import QMenu, QToolButton
+
+from core import annotations
+from core.annotations import (COLORS, DEFAULT_COLOR, DEFAULT_TEXT_COLOR, DEFAULT_TEXT_SIZE, TEXT_COLORS,
+                              AnnotCmd)
+from core.i18n import tr
+from ui.page_view import TOOL_HAND, TOOL_HIGHLIGHT, TOOL_SELECT, TOOL_TEXT
+
+MOVE_MIN = 2.0     # a text-tool drag shorter than this (points) is a click
+
+
+def qcolor(rgb) -> QColor:
+    return QColor.fromRgbF(*rgb)
+
+
+def swatch(rgb, size: int = 16) -> QIcon:
+    pm = QPixmap(size, size)
+    pm.fill(qcolor(rgb))
+    return QIcon(pm)
+
+
+def _canvas(size: int = 32):
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    return pm, p
+
+
+def marker_icon(rgb) -> QIcon:
+    """Toolbar icon of the highlighter: a slanted marker over a stroke of the current color."""
+    pm, p = _canvas()
+    p.fillRect(QRectF(2, 24, 28, 6), qcolor(rgb))               # the ink stroke
+    p.translate(17, 14)
+    p.rotate(45)
+    body = QPainterPath()
+    body.addRoundedRect(QRectF(-4.5, -13, 9, 18), 2, 2)
+    p.fillPath(body, QColor("#555555"))
+    tip = QPainterPath()
+    tip.moveTo(-4.5, 5)
+    tip.lineTo(4.5, 5)
+    tip.lineTo(2, 10)
+    tip.lineTo(-2, 10)
+    tip.closeSubpath()
+    p.fillPath(tip, qcolor(rgb).darker(115))
+    p.setPen(QPen(QColor("#333333"), 1.2))
+    p.drawPath(body)
+    p.drawPath(tip)
+    p.end()
+    return QIcon(pm)
+
+
+def _outlined(p, path: QPainterPath) -> None:
+    p.fillPath(path, QColor("white"))
+    p.setPen(QPen(QColor("#222222"), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                  Qt.PenJoinStyle.RoundJoin))
+    p.drawPath(path)
+
+
+def select_icon() -> QIcon:
+    """Toolbar icon of the select tool: a mouse pointer arrow."""
+    pm, p = _canvas()
+    arrow = QPainterPath()
+    for i, (x, y) in enumerate(((8, 3), (8, 26), (13.5, 20.5), (17.5, 29), (21.5, 27), (17.5, 19), (25, 19))):
+        arrow.moveTo(x, y) if i == 0 else arrow.lineTo(x, y)
+    arrow.closeSubpath()
+    _outlined(p, arrow)
+    p.end()
+    return QIcon(pm)
+
+
+def hand_icon() -> QIcon:
+    """Toolbar icon of the hand tool: an open hand (palm, four fingers, thumb)."""
+    pm, p = _canvas()
+    hand = QPainterPath()
+    hand.addRoundedRect(QRectF(8, 14, 17, 15), 5, 5)                    # palm
+    for x, top in ((8, 7), (12.5, 4), (17, 5), (21.5, 8)):               # fingers
+        f = QPainterPath()
+        f.addRoundedRect(QRectF(x, top, 4, 16), 2, 2)
+        hand = hand.united(f)
+    thumb = QPainterPath()
+    thumb.addRoundedRect(QRectF(-2, -2, 4, 12), 2, 2)
+    hand = hand.united(QTransform().translate(7, 18).rotate(-40).map(thumb))
+    _outlined(p, hand.simplified())
+    p.end()
+    return QIcon(pm)
+
+
+def text_icon(rgb) -> QIcon:
+    """Toolbar icon of the text tool: a bold "T" in the current text color."""
+    pm, p = _canvas()
+    font = QFont("Arial")
+    font.setPixelSize(26)
+    font.setBold(True)
+    p.setFont(font)
+    p.setPen(qcolor(rgb))
+    p.drawText(QRectF(0, 0, 32, 32), Qt.AlignmentFlag.AlignCenter, "T")
+    p.end()
+    return QIcon(pm)
+
+
+class AnnotateMixin:
+    def _build_annot_actions(self):
+        self.a_select = self._act(tr("act.select"), self.set_select_tool, checkable=True)
+        self.a_select.setIcon(select_icon())
+        self.a_select.setChecked(True)
+        self.a_hand = self._act(tr("act.hand"), self.set_hand_tool, checkable=True)
+        self.a_hand.setIcon(hand_icon())
+        self.a_copy = self._act(tr("act.copy"), self.copy_selection, "Ctrl+C")
+        self.doc_actions += [self.a_select, self.a_hand, self.a_copy]
+        name = self.settings.highlight_color()
+        self.highlight_color = name if name in COLORS else DEFAULT_COLOR
+        self.a_highlight = self._act(tr("act.highlight"), self.set_highlighter, "Ctrl+H",
+                                     checkable=True)
+        self.color_menu = QMenu(tr("menu.highlight_color"), self)
+        self.color_actions = {}
+        for key, rgb in COLORS.items():
+            a = self.color_menu.addAction(swatch(rgb), tr(f"color.{key}"))
+            a.setCheckable(True)
+            a.triggered.connect(lambda _=False, k=key: self.set_highlight_color(k))
+            self.color_actions[key] = a
+        self._show_color()
+        self.doc_actions.append(self.a_highlight)
+        name = self.settings.text_color()
+        self.text_color = name if name in TEXT_COLORS else DEFAULT_TEXT_COLOR
+        self.a_text = self._act(tr("act.text"), self.set_text_tool, "Ctrl+T", checkable=True)
+        self.text_color_menu = QMenu(tr("menu.text_color"), self)
+        self.text_color_actions = {}
+        for key, rgb in TEXT_COLORS.items():
+            a = self.text_color_menu.addAction(swatch(rgb), tr(f"color.{key}"))
+            a.setCheckable(True)
+            a.triggered.connect(lambda _=False, k=key: self.set_text_color(k))
+            self.text_color_actions[key] = a
+        self._show_text_color()
+        self.doc_actions.append(self.a_text)
+
+    def _build_annot_menu(self, mb):
+        m = mb.addMenu(tr("menu.annotate"))
+        m.addAction(self.a_select)
+        m.addAction(self.a_hand)
+        m.addSeparator()
+        m.addAction(self.a_highlight)
+        m.addMenu(self.color_menu)
+        m.addSeparator()
+        m.addAction(self.a_text)
+        m.addMenu(self.text_color_menu)
+
+    def _add_annot_toolbar(self, tb):
+        tb.addSeparator()
+        tb.addAction(self.a_select)
+        tb.addAction(self.a_hand)
+        for act, menu in ((self.a_highlight, self.color_menu), (self.a_text, self.text_color_menu)):
+            tb.addAction(act)
+            btn = tb.widgetForAction(act)
+            if isinstance(btn, QToolButton):
+                btn.setMenu(menu)
+                btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+
+    def _connect_annot(self, view):
+        view.highlightRequested.connect(
+            lambda page, a, b, v=view: v is self.view and self.add_highlight(page, a, b))
+        view.textRequested.connect(
+            lambda page, a, b, v=view: v is self.view and self._text_click(page, a, b))
+        view.contextRequested.connect(
+            lambda page, pt, gpos, v=view: v is self.view and self._page_context(page, pt, gpos))
+        self._apply_tool(view)
+
+    # --- Tool and color ---
+    def _rgb(self):
+        return COLORS[self.highlight_color]
+
+    def _show_color(self):
+        self.a_highlight.setIcon(marker_icon(self._rgb()))
+        for key, a in self.color_actions.items():
+            a.setChecked(key == self.highlight_color)
+
+    def _show_text_color(self):
+        self.a_text.setIcon(text_icon(TEXT_COLORS[self.text_color]))
+        for key, a in self.text_color_actions.items():
+            a.setChecked(key == self.text_color)
+
+    def _tool_actions(self):
+        return ((TOOL_SELECT, self.a_select), (TOOL_HAND, self.a_hand),
+                (TOOL_HIGHLIGHT, self.a_highlight), (TOOL_TEXT, self.a_text))
+
+    def _apply_tool(self, view):
+        tool = next((t for t, a in self._tool_actions() if a.isChecked()), TOOL_SELECT)
+        color = TEXT_COLORS[self.text_color] if tool == TOOL_TEXT else self._rgb()
+        view.set_tool(tool, qcolor(color))
+
+    def _set_tool(self, tool: str) -> None:
+        for t, a in self._tool_actions():
+            a.setChecked(t == tool)
+        for v in self.views():
+            self._apply_tool(v)
+
+    def set_select_tool(self, _on: bool = True) -> None:
+        self._set_tool(TOOL_SELECT)       # unchecking the select button keeps it selected
+
+    def set_hand_tool(self, on: bool = True) -> None:
+        self._set_tool(TOOL_HAND if on else TOOL_SELECT)
+
+    def set_highlighter(self, on: bool) -> None:
+        self._set_tool(TOOL_HIGHLIGHT if on else TOOL_SELECT)
+
+    def set_text_tool(self, on: bool) -> None:
+        self._set_tool(TOOL_TEXT if on else TOOL_SELECT)
+
+    def copy_selection(self) -> bool:
+        view = self.view
+        if view is None or not view.copy_selection():
+            return False
+        self.statusBar().showMessage(tr("status.copied"), 3000)
+        return True
+
+    def set_text_color(self, key: str) -> None:
+        """Choosing a color also turns the text tool on."""
+        self.text_color = key
+        self.settings.set_text_color(key)
+        self._show_text_color()
+        self.set_text_tool(True)
+
+    def set_highlight_color(self, key: str) -> None:
+        """Choosing a color also turns the highlighter on."""
+        self.highlight_color = key
+        self.settings.set_highlight_color(key)
+        self._show_color()
+        self.set_highlighter(True)
+
+    # --- Editing ---
+    def add_highlight(self, page: int, a, b) -> bool:
+        view = self.view
+        if view is None:
+            return False
+        if view.document().add_highlight(page, a, b, self._rgb()) is None:
+            self.statusBar().showMessage(tr("status.no_text"), 3000)
+            return False
+        self._after_annot(view, page)
+        return True
+
+    def delete_highlight(self, page: int, k: int) -> bool:
+        view = self.view
+        if view is None:
+            return False
+        try:
+            view.document().delete_annot(page, k)
+        except ValueError:
+            return False
+        self._after_annot(view, page)
+        return True
+
+    # --- Text notes ---
+    def ask_note_text(self, text: str = "", size: int = DEFAULT_TEXT_SIZE):
+        """(text, size) or None if cancelled. Replaced in tests."""
+        from ui.dialogs.note_dialog import ask_note
+        return ask_note(self, text, size)
+
+    def _font_ok(self) -> bool:
+        if annotations.FONT_FILE.exists():
+            return True
+        self.notify(tr("err.no_font", path=str(annotations.FONT_FILE)))
+        return False
+
+    def _text_click(self, page: int, a, b) -> bool:
+        view = self.view
+        if view is None or not self._font_ok():
+            return False
+        doc = view.document()
+        k = doc.annot_at(page, a)
+        if k >= 0 and doc.is_note(page, k):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            if abs(dx) + abs(dy) >= MOVE_MIN:
+                doc.move_note(page, k, dx, dy)
+                self._after_annot(view, page)
+                return True
+            return self.edit_note(page, k)
+        size = self.settings.text_size() or DEFAULT_TEXT_SIZE
+        reply = self.ask_note_text("", size)
+        if not reply or doc.add_note(page, a, reply[0], reply[1], TEXT_COLORS[self.text_color]) is None:
+            return False
+        self.settings.set_text_size(reply[1])
+        self._after_annot(view, page)
+        self._warn_missing(reply[0])
+        return True
+
+    def edit_note(self, page: int, k: int) -> bool:
+        view = self.view
+        if view is None or not self._font_ok():
+            return False
+        note = view.document().pages[page].annots[k]
+        reply = self.ask_note_text(note.text, round(note.size))
+        if not reply or (reply[0].rstrip(), float(reply[1])) == (note.text, note.size):
+            return False
+        view.document().edit_note(page, k, reply[0], reply[1])
+        self._after_annot(view, page)
+        self._warn_missing(reply[0])
+        return True
+
+    def _warn_missing(self, text: str) -> None:
+        """The note is kept either way; characters no note font has (e.g. CJK ideographs) are left blank."""
+        chars = annotations.missing_chars(text)
+        if chars:
+            self.notify(tr("msg.note_missing_glyphs", chars=" ".join(chars[:20])))
+
+    def delete_note(self, page: int, k: int) -> bool:
+        return self.delete_highlight(page, k)      # same command, its own undo text
+
+    # --- Annotations already in the file ---
+    def edit_file_annot(self, page: int, idx: int, color=None) -> bool:
+        """Delete (color None) or recolor annotation idx that is already in the file."""
+        view = self.view
+        if view is None:
+            return False
+        try:
+            view.document().edit_file_annot(page, idx, color)
+        except ValueError:
+            return False
+        self._after_annot(view, page)
+        return True
+
+    # --- Watermark (session 14) ---
+    def ask_watermark(self, view):
+        """Watermark dialog for view: (spec, pages) or None if cancelled. Replaced in tests."""
+        from PySide6.QtGui import QImage
+        from PySide6.QtWidgets import QDialog
+        from core.page_ops import parse_range
+        from ui.dialogs.watermark_dialog import PREVIEW, WatermarkDialog
+        doc, cur = view.document(), view.page()
+
+        def preview(spec):
+            try:
+                wm = doc.make_any_watermark(cur, self._watermark_data(spec))
+            except (OSError, ValueError):
+                return None
+            w, h = doc.page_size(cur)
+            r = doc.preview_watermark(cur, wm, PREVIEW * self.devicePixelRatioF() / max(w, h))
+            return QImage(r.samples, r.width, r.height, r.stride, QImage.Format.Format_RGB888).copy()
+
+        dlg = WatermarkDialog(self, annotations.WM_COLORS, self.settings.watermark(), cur,
+                              self._thumb_selection(), preview, lambda t: parse_range(t, doc.page_count))
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return dlg.spec(), dlg.pages()
+
+    _wm_image = ("", b"")      # (path, bytes) of the last image read: the preview re-reads nothing
+
+    def _watermark_data(self, spec: dict) -> dict:
+        """spec for PdfDocument.add_watermark: an image watermark gets the file's bytes instead of its path
+        (OSError if unreadable). The same bytes object is reused, so every page shares one image."""
+        if spec.get("kind") != "image":
+            return spec
+        path = spec.get("image") or ""
+        if self._wm_image[0] != path:
+            with open(path, "rb") as f:
+                self._wm_image = (path, f.read())
+        return dict(spec, image=self._wm_image[1])
+
+    def add_watermark(self, spec: dict | None = None, pages=None) -> bool:
+        view = self.view
+        if view is None:
+            return False
+        if spec is None:
+            got = self.ask_watermark(view)
+            if not got:
+                return False
+            spec, pages = got
+        try:
+            done = view.document().add_watermark(pages, **self._watermark_data(spec))
+        except OSError as e:
+            self.notify(f"{tr('wm.bad_image')} ({e.strerror or e})")
+            return False
+        except ValueError as e:
+            self.notify(str(e))
+            return False
+        self.settings.set_watermark(spec)
+        self._after_annot(view, done)
+        chars = annotations.missing_chars(spec["text"]) if spec.get("kind") != "image" else ""
+        if chars:
+            self.notify(tr("msg.note_missing_glyphs", chars=" ".join(chars[:20])))
+        return True
+
+    def remove_watermark(self) -> bool:
+        """Remove every unsaved watermark of the current tab (one undo step)."""
+        view = self.view
+        if view is None:
+            return False
+        try:
+            done = view.document().remove_watermarks()
+        except ValueError:
+            return False
+        self._after_annot(view, done)
+        return True
+
+    def _after_annot(self, view, page) -> None:
+        """Light refresh after annotation edits; page = one index or a list (watermarks)."""
+        pages = list(page) if isinstance(page, (list, tuple)) else [page]
+        view.set_active(self.worker.set_document(view.document()))
+        view.invalidate_pages(pages)
+        self.thumbs.refresh_pages(pages)
+        self._update_tab_title(view)
+        self._update_ui()
+
+    def _history_step(self, undo: bool) -> bool:
+        """Undo/Redo: annotation commands get the light refresh, page edits the full one."""
+        doc = self.doc
+        if doc is None:
+            return False
+        cmd = doc.history.peek_undo() if undo else doc.history.peek_redo()
+        if isinstance(cmd, AnnotCmd):
+            doc.undo() if undo else doc.redo()
+            self._after_annot(self.view, cmd.pages)
+            return True
+        return self._edit(lambda d: d.undo() if undo else d.redo())
+
+    def _page_context(self, page: int, pt, gpos) -> None:
+        m = QMenu(self)
+        k = self.doc.annot_at(page, pt)
+        if k >= 0 and self.doc.is_note(page, k):
+            m.addAction(tr("act.edit_note"), lambda: self.edit_note(page, k))
+            m.addAction(tr("act.delete_note"), lambda: self.delete_note(page, k))
+            m.addSeparator()
+        elif k >= 0:
+            m.addAction(tr("act.delete_highlight"), lambda: self.delete_highlight(page, k))
+            m.addSeparator()
+        elif (fa := self.doc.file_annot_at(page, pt)) is not None:
+            m.addAction(tr("act.delete_annot"), lambda: self.edit_file_annot(page, fa.idx))
+            if fa.recolorable:
+                sub = m.addMenu(tr("menu.recolor_annot"))
+                for key, rgb in COLORS.items():
+                    sub.addAction(swatch(rgb), tr(f"color.{key}"),
+                                  lambda r=rgb: self.edit_file_annot(page, fa.idx, r))
+            m.addSeparator()
+        m.addAction(self.a_highlight)
+        m.addMenu(self.color_menu)
+        m.addAction(self.a_text)
+        m.addMenu(self.text_color_menu)
+        m.exec(gpos)

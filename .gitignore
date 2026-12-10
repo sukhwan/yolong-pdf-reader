@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# PyInstaller / Inno Setup
+build/
+dist/
+*.spec
+installer/Output/
+
+# Tests
+tests/_tmp/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

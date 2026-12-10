@@ -1,0 +1,227 @@
+"""User settings backed by QSettings (registry HKCU\\Software\\Yolong PDF Reader\\Yolong PDF Reader)."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+
+from PySide6.QtCore import QByteArray, QSettings
+
+MAX_RECENT = 10
+MAX_POSITIONS = 100   # files whose last page/zoom is remembered
+ORG = APP = "Yolong PDF Reader"
+# earlier names (organization = application), newest first: the re-released 1.0.0 ("Yolong PDF") and the
+# first, withdrawn 1.0.0 ("YolongPDF"). Values already in the new key win, so the newest old key goes first.
+OLD_NAMES = ("Yolong PDF", "YolongPDF")
+
+
+def migrate(new: QSettings, old: QSettings) -> None:
+    """Move the settings of an earlier name (old key) to the new key once; values already in the new key (such
+    as the language written by the installer) win. The old key is emptied afterwards."""
+    keys = old.allKeys()
+    if not keys:
+        return
+    for key in keys:
+        if not new.contains(key):
+            new.setValue(key, old.value(key))
+    old.remove("")
+    new.sync()
+    old.sync()
+
+
+def remove_old_key(software: QSettings, org: str) -> None:
+    """Delete HKCU\\Software\\<org> once it holds no values: QSettings.remove("") above empties the old
+    settings but leaves the keys. An old install still registered there (Capabilities values) keeps it."""
+    if org not in software.childGroups():
+        return
+    software.beginGroup(org)
+    empty = not software.allKeys()
+    software.endGroup()
+    if empty:
+        software.remove(org)
+        software.sync()
+
+
+class Settings:
+    def __init__(self, ini_path: str | None = None):
+        # ini_path: for tests (use an INI file instead of the registry)
+        if ini_path:
+            self._s = QSettings(ini_path, QSettings.Format.IniFormat)
+        else:
+            self._s = QSettings(ORG, APP)
+            for old in OLD_NAMES:
+                migrate(self._s, QSettings(old, old))
+            if sys.platform == "win32":
+                software = QSettings("HKEY_CURRENT_USER\\Software", QSettings.Format.NativeFormat)
+                for old in OLD_NAMES:
+                    remove_old_key(software, old)
+
+    # --- Recent files ---
+    def recent_files(self) -> list[str]:
+        value = self._s.value("recent_files", [])
+        if isinstance(value, str):  # a single item comes back as str
+            value = [value]
+        return [p for p in (value or []) if p]
+
+    def add_recent(self, path: str) -> None:
+        path = os.path.abspath(path)
+        key = os.path.normcase(path)
+        files = [p for p in self.recent_files() if os.path.normcase(p) != key]
+        self._s.setValue("recent_files", [path] + files[:MAX_RECENT - 1])
+
+    def remove_recent(self, path: str) -> None:
+        key = os.path.normcase(path)
+        self._s.setValue("recent_files",
+                         [p for p in self.recent_files() if os.path.normcase(p) != key])
+
+    def clear_recent(self) -> None:
+        self._s.setValue("recent_files", [])
+
+    # --- Last position per file (page, and the zoom if it was set by hand; 0 = a fit mode) ---
+    def _positions(self) -> list:
+        try:
+            value = json.loads(str(self._s.value("positions", "[]")))
+        except ValueError:
+            return []
+        return [e for e in value if isinstance(e, list) and len(e) == 3] if isinstance(value, list) else []
+
+    def remember_page(self) -> bool:
+        """View > Remember Last Page (off by default)."""
+        return self._bool("view/remember_page", False)
+
+    def set_remember_page(self, on: bool) -> None:
+        self._s.setValue("view/remember_page", bool(on))
+
+    def position(self, path: str) -> tuple[int, float] | None:
+        """(page, zoom) where the file was closed last time, or None."""
+        key = os.path.normcase(os.path.abspath(path))
+        for p, page, zoom in self._positions():
+            if os.path.normcase(str(p)) == key:
+                try:
+                    return max(0, int(page)), max(0.0, float(zoom))
+                except (TypeError, ValueError):
+                    return None
+        return None
+
+    def set_position(self, path: str, page: int, zoom: float = 0.0) -> None:
+        path = os.path.abspath(path)
+        key = os.path.normcase(path)
+        rest = [e for e in self._positions() if os.path.normcase(str(e[0])) != key]
+        entries = [[path, int(page), round(float(zoom), 4)]] + rest[:MAX_POSITIONS - 1]
+        self._s.setValue("positions", json.dumps(entries, ensure_ascii=False))
+
+    # --- Window state ---
+    def geometry(self) -> QByteArray | None:
+        return self._s.value("window/geometry")
+
+    def set_geometry(self, data: QByteArray) -> None:
+        self._s.setValue("window/geometry", data)
+
+    def fit_mode(self) -> str:
+        return str(self._s.value("view/fit_mode", "width"))
+
+    def set_fit_mode(self, mode: str) -> None:
+        self._s.setValue("view/fit_mode", mode)
+
+    def last_dir(self) -> str:
+        return str(self._s.value("last_dir", ""))
+
+    def set_last_dir(self, path: str) -> None:
+        self._s.setValue("last_dir", path)
+
+    def view_mode(self) -> str:
+        return str(self._s.value("view/mode", "continuous"))
+
+    def set_view_mode(self, mode: str) -> None:
+        self._s.setValue("view/mode", mode)
+
+    def _bool(self, key: str, default: bool) -> bool:
+        return str(self._s.value(key, default)).lower() in ("true", "1")
+
+    def cover(self) -> bool:
+        return self._bool("view/cover", True)
+
+    def set_cover(self, on: bool) -> None:
+        self._s.setValue("view/cover", on)
+
+    def side_panel(self) -> bool:
+        return self._bool("view/side_panel", True)
+
+    def set_side_panel(self, on: bool) -> None:
+        self._s.setValue("view/side_panel", on)
+
+    def night(self) -> bool:
+        return self._bool("view/night", False)
+
+    def set_night(self, on: bool) -> None:
+        self._s.setValue("view/night", bool(on))
+
+    def watermark(self) -> dict:
+        """Last watermark settings (text, size, color, opacity, angle); {} if none or unreadable."""
+        try:
+            d = json.loads(str(self._s.value("annot/watermark", "") or "{}"))
+        except ValueError:
+            return {}
+        return d if isinstance(d, dict) else {}
+
+    def set_watermark(self, spec: dict) -> None:
+        self._s.setValue("annot/watermark", json.dumps(spec, ensure_ascii=False))
+
+    def menu_bar(self) -> bool:
+        return self._bool("view/menu_bar", False)
+
+    def set_menu_bar(self, on: bool) -> None:
+        self._s.setValue("view/menu_bar", on)
+
+    def status_bar(self) -> bool:
+        return self._bool("view/status_bar", False)
+
+    def set_status_bar(self, on: bool) -> None:
+        self._s.setValue("view/status_bar", on)
+
+    def side_tab(self) -> int:
+        return int(self._s.value("view/side_tab", 0))
+
+    def set_side_tab(self, index: int) -> None:
+        self._s.setValue("view/side_tab", index)
+
+    # --- Highlighter ---
+    def highlight_color(self) -> str:
+        return str(self._s.value("annot/highlight_color", ""))
+
+    def set_highlight_color(self, name: str) -> None:
+        self._s.setValue("annot/highlight_color", name)
+
+    # --- Text notes ---
+    def text_color(self) -> str:
+        return str(self._s.value("annot/text_color", ""))
+
+    def set_text_color(self, name: str) -> None:
+        self._s.setValue("annot/text_color", name)
+
+    def text_size(self) -> int:
+        try:
+            return int(self._s.value("annot/text_size", 0))
+        except (TypeError, ValueError):
+            return 0
+
+    def set_text_size(self, size: int) -> None:
+        self._s.setValue("annot/text_size", int(size))
+
+    # --- Language ("" = follow the system locale) ---
+    def language(self) -> str:
+        return str(self._s.value("language", ""))
+
+    def set_language(self, lang: str) -> None:
+        self._s.setValue("language", lang)
+
+
+def system_language() -> str:
+    """The supported language of the system locale (core.i18n.match_locale), otherwise 'en'."""
+    from PySide6.QtCore import QLocale
+    from core.i18n import match_locale
+    loc = QLocale.system()
+    name = loc.name()                     # e.g. "zh_TW"; Traditional Chinese may also show up as the script
+    if loc.script() == QLocale.Script.TraditionalChineseScript and name.startswith("zh"):
+        return "zh_TW"
+    return match_locale(name)
