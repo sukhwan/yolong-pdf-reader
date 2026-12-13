@@ -92,6 +92,48 @@ typing_extensions  Copyright (c) Python Software Foundation. PSF License.
                    licenses/typing_extensions-LICENSE.txt
 
 
+5a. Certificate security: pyHanko and its dependencies
+------------------------------------------------------
+Used only to open and save PDFs encrypted for certificates. pyHanko's signing
+and network code is bundled because pyHanko imports it, but the program makes
+no network connections.
+pyHanko            Copyright (c) Matthias Valvekens. MIT License.
+                   licenses/pyHanko-LICENSE.txt; parts derived from PyPDF2
+                   (BSD-3-Clause): licenses/pyHanko-src-pyhanko-pdf_utils-LICENSE.PyPDF2.txt
+pyhanko-certvalidator  Copyright (c) Will Bond, Matthias Valvekens. MIT License.
+                   licenses/pyhanko-certvalidator-LICENSE.txt
+cryptography       Copyright (c) Individual contributors. Apache License 2.0
+                   or BSD-3-Clause (dual licensed); contains OpenSSL
+                   (Apache License 2.0). licenses/cryptography-LICENSE*.txt
+cffi               MIT-0. licenses/cffi-LICENSE.txt
+pycparser          Copyright (c) Eli Bendersky. BSD-3-Clause.
+                   licenses/pycparser-LICENSE.txt
+asn1crypto         Copyright (c) Will Bond. MIT License.
+                   licenses/asn1crypto-LICENSE.txt
+aiohttp            Copyright (c) aio-libs contributors. Apache License 2.0;
+                   contains llhttp (MIT License).
+                   licenses/aiohttp-LICENSE.txt, licenses/aiohttp-vendor-llhttp-LICENSE.txt
+aiohappyeyeballs   PSF License 2.0. licenses/aiohappyeyeballs-LICENSE.txt
+aiosignal, frozenlist, multidict, propcache, yarl
+                   Copyright (c) aio-libs contributors. Apache License 2.0.
+                   licenses/aiosignal-LICENSE.txt, frozenlist-LICENSE.txt,
+                   multidict-LICENSE.txt, propcache-LICENSE.txt,
+                   propcache-NOTICE.txt, yarl-LICENSE.txt, yarl-NOTICE.txt
+attrs              Copyright (c) Hynek Schlawack. MIT License.
+                   licenses/attrs-LICENSE.txt
+idna               Copyright (c) Kim Davies. BSD-3-Clause.
+                   licenses/idna-LICENSE.md
+certifi            Mozilla Public License 2.0 (unmodified; source:
+                   https://github.com/certifi/python-certifi).
+                   licenses/certifi-LICENSE.txt
+tzlocal            Copyright (c) Lennart Regebro. MIT License.
+                   licenses/tzlocal-LICENSE.txt
+tzdata             Python Software Foundation. Apache License 2.0.
+                   licenses/tzdata-LICENSE.txt, licenses/tzdata-LICENSE_APACHE.txt
+uritools           Copyright (c) Thomas Kemmer. MIT License.
+                   licenses/uritools-LICENSE.txt
+
+
 6. PyInstaller bootloader
 -------------------------
 Copyright (c) 2010 PyInstaller Development Team.

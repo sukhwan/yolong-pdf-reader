@@ -5,3 +5,6 @@ PyMuPDF==1.28.2
 # docx conversion (session 10.5, MIT); pulls in opencv-python-headless, numpy, lxml, python-docx, fonttools (~200 MB).
 # Imported lazily; without it Word conversion falls back to text only. Install with PyMuPDF pinned to keep 1.28.2.
 pdf2docx==0.5.13
+# Certificate security (session 15, MIT): decrypts/encrypts /Adobe.PubSec PDFs. Pulls in cryptography, asn1crypto,
+# pyhanko-certvalidator, aiohttp (+ yarl, multidict, ...), tzlocal. Imported lazily (core/pubsec.py) on first use.
+pyHanko==0.38.2

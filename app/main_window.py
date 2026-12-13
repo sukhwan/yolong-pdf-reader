@@ -108,6 +108,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         install_qt_translator(i18n.set_language(self.settings.language() or system_language()))
         self.worker = RenderWorker(self)
         self._active: PageView | None = None
+        self._cert_keys: list = []      # pubsec.Key objects loaded in this window (certificate security)
         self.tabs = QTabWidget(self)
         self.tabs.setTabsClosable(True)
         self.tabs.setMovable(True)
@@ -500,11 +501,17 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
 
     def _open_document(self, path: str):
         """Open a PdfDocument, asking for its password; shows errors and returns None on failure."""
-        from core.document import DocumentError, PdfDocument  # lazy import
+        from core.document import CertificateRequired, DocumentError, PdfDocument  # lazy import
         from ui.dialogs.password_dialog import ask_password
         self.statusBar().showMessage(tr("status.opening"))
         try:
-            doc = PdfDocument(path)
+            try:
+                doc = PdfDocument(path)
+            except CertificateRequired:
+                self.statusBar().clearMessage()
+                doc = self._open_with_certificate(path)
+                if doc is None:
+                    return None
         except DocumentError as e:
             self.statusBar().clearMessage()
             QMessageBox.warning(self, APP_NAME, tr("msg.open_failed", path=path, err=e))
@@ -524,6 +531,41 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
             QMessageBox.warning(self, APP_NAME, tr("msg.no_pages"))
             return None
         return doc
+
+    def _open_with_certificate(self, path: str):
+        """Open a file with certificate security (core.pubsec). Keys already loaded in this window are tried
+        first, so several files for the same certificate ask only once; otherwise ask_certificate() until a
+        key opens it. Returns None if cancelled; DocumentError for other failures goes to the caller."""
+        from core import pubsec
+        from core.document import CertificateRequired, PdfDocument
+        for key in self._cert_keys:
+            try:
+                return PdfDocument(path, key)
+            except CertificateRequired:
+                pass
+        pfx, error = self.settings.cert_path(), ""
+        while True:
+            ans = self.ask_certificate(os.path.basename(path), pfx, error)
+            if ans is None:
+                return None
+            pfx, pw = ans
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                key = pubsec.load_key(pfx, pw)
+                doc = PdfDocument(path, key)
+            except (pubsec.CertError, CertificateRequired) as e:
+                error = str(e)
+                continue
+            finally:
+                QApplication.restoreOverrideCursor()
+            self._cert_keys.append(key)
+            self.settings.set_cert_path(pfx)
+            return doc
+
+    def ask_certificate(self, filename: str, pfx: str, error: str):
+        """(.pfx path, password) or None. Replaced in tests."""
+        from ui.dialogs.cert_dialog import ask_certificate
+        return ask_certificate(self, filename, pfx, error)
 
     def _add_tab(self, doc) -> PageView:
         view = PageView(self.worker, self.tabs)

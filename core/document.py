@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import pymupdf
 
-from core import annotations, hwp
+from core import annotations, hwp, pubsec
 from core.annotations import (WATERMARKS, AnnotCmd, FileEdit, Highlight, ImageWatermark, PagesAnnotCmd, TextNote,
                               Watermark)
 from core.formats import IMAGE_EXTS
@@ -24,6 +24,10 @@ CONTEXT_CHARS = 40      # search result list: characters of context kept on each
 
 class DocumentError(Exception):
     """Raised when a file cannot be opened."""
+
+
+class CertificateRequired(DocumentError):
+    """The file is encrypted for certificates (core.pubsec): open it again with PdfDocument(path, key)."""
 
 
 @dataclass(frozen=True)
@@ -39,12 +43,13 @@ class PdfDocument:
     """A PDF plus its edits. Sources: 0 = this file, 1+ = PDFs inserted by merging (see core.page_ops).
 
     _sources is an immutable tuple of (path, password) swapped as a whole, so reopen() can read it from
-    another thread; _docs holds this object's own open handles (index = source id)."""
+    another thread; _docs holds this object's own open handles (index = source id). For a file encrypted
+    for certificates the "password" is the pubsec.Key that decrypts it."""
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, key: pubsec.Key | None = None):
         self.path = os.path.abspath(path)
-        self._docs = [self._open(self.path)]
-        self._sources: tuple[tuple[str, str | None], ...] = ((self.path, None),)
+        self._docs = [self._open(self.path, key)]
+        self._sources: tuple[tuple[str, str | pubsec.Key | None], ...] = ((self.path, key),)
         self._sizes: dict[tuple[int, int], tuple[float, float]] = {}   # (source, page) -> size
         self._words: dict[tuple[int, int], list] = {}   # (source, page) -> annotations.page_chars()
         self._file_annots: dict[tuple[int, int], list] = {}   # (source, page) -> annotations in the file
@@ -59,8 +64,14 @@ class PdfDocument:
         return self._docs[0]
 
     @property
-    def _password(self) -> str | None:
+    def _password(self) -> str | pubsec.Key | None:
         return self._sources[0][1]
+
+    @property
+    def cert_key(self) -> pubsec.Key | None:
+        """The certificate key the file was opened with (certificate security), else None."""
+        pw = self._password
+        return pw if isinstance(pw, pubsec.Key) else None
 
     @property
     def has_password(self) -> bool:
@@ -74,7 +85,9 @@ class PdfDocument:
         return os.path.splitext(self.path)[1].lower() != ".pdf"
 
     @staticmethod
-    def _open(path: str, password: str | None = None):
+    def _open(path: str, password: str | pubsec.Key | None = None):
+        if isinstance(password, pubsec.Key):
+            return _open_pubsec(path, password)
         try:
             if os.path.splitext(path)[1].lower() == ".hwp":
                 doc = _as_pdf(path, lambda: _open_hwp(path))
@@ -85,7 +98,12 @@ class PdfDocument:
         except hwp.HwpError as e:
             raise DocumentError(str(e)) from None
         except Exception as e:  # FileNotFoundError, FileDataError, etc.
+            if pubsec.is_pubsec(path):          # MuPDF can't open certificate security
+                raise CertificateRequired(tr("cert.required")) from None
             raise DocumentError(str(e)) from e
+        if doc.needs_pass and pubsec.is_pubsec(path):
+            doc.close()
+            raise CertificateRequired(tr("cert.required"))
         if doc.needs_pass and password is not None:
             doc.authenticate(password)
         return doc
@@ -107,7 +125,7 @@ class PdfDocument:
 
         The edits (page list) and inserted source files are passed along too -> the copy draws the edited result."""
         refs, sources = self.pages, self._sources
-        other = PdfDocument(self.path)
+        other = PdfDocument(self.path, self.cert_key)
         if other.needs_password and sources[0][1] is not None:
             other.authenticate(sources[0][1])
         for path, pw in sources[1:]:
@@ -271,6 +289,12 @@ class PdfDocument:
                 tmp = self._write_temp(out, target, **kw)
             finally:
                 out.close()
+            if password is None and self.cert_key:     # keep the certificate security (same recipients)
+                try:
+                    pubsec.encrypt_like(tmp, self.cert_key)
+                except Exception:
+                    _remove(tmp)
+                    raise
         except DocumentError:
             raise
         except Exception as e:
@@ -729,9 +753,31 @@ def _as_pdf(path: str, doc) -> "pymupdf.Document":
     return pymupdf.open("pdf", data)
 
 
-def _encryption(password: str | None) -> dict:
-    """save() keywords: AES-256 with password, or no encryption."""
-    if password:
+def _open_pubsec(path: str, key: pubsec.Key) -> "pymupdf.Document":
+    """A file with certificate security, decrypted by pyHanko into an in-memory PDF. The bytes are cached per
+    (file, key) like _as_pdf, so reopen() copies (render, search) don't decrypt again."""
+    try:
+        st = os.stat(path)
+        ck = (os.path.normcase(path), st.st_mtime_ns, st.st_size, key)
+        with _converted_lock:
+            data = _converted.get(ck)
+        if data is None:
+            data = pubsec.decrypt(path, key)
+            with _converted_lock:
+                if ck not in _converted and len(_converted) >= 4:
+                    _converted.pop(next(iter(_converted)))
+                _converted[ck] = data
+        return pymupdf.open("pdf", data)
+    except pubsec.CertError as e:
+        raise CertificateRequired(str(e)) from None
+    except Exception as e:
+        raise DocumentError(str(e)) from e
+
+
+def _encryption(password: str | pubsec.Key | None) -> dict:
+    """save() keywords: AES-256 with password, or no encryption (also for a certificate key: save() encrypts
+    the written file with pyHanko afterwards)."""
+    if password and isinstance(password, str):
         return {"encryption": pymupdf.PDF_ENCRYPT_AES_256, "user_pw": password, "owner_pw": password}
     return {"encryption": pymupdf.PDF_ENCRYPT_NONE}
 

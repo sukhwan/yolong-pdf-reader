@@ -1,0 +1,211 @@
+"""Certificate security (/Filter /Adobe.PubSec): open with a .pfx key, wrong key/password errors, saving keeps
+the recipients, Save with Password replaces it. Test certificates are generated per run (never real ones).
+
+Run as a script to write sample files for a manual check: python -m tests.test_pubsec <folder>"""
+import datetime
+import io
+import os
+import sys
+import tempfile
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pymupdf
+
+from core import pubsec
+from core.document import CertificateRequired, PdfDocument
+from core.i18n import set_language, tr
+from tests.test_editing import make_pdf
+
+PFX_PASSWORD = "test"
+
+
+def make_identity(name: str, password: str = PFX_PASSWORD):
+    """A self-signed RSA test certificate: (DER certificate, .pfx bytes)."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.hazmat.primitives.serialization import pkcs12
+    from cryptography.x509.oid import NameOID
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now)
+            .not_valid_after(now + datetime.timedelta(days=3650))
+            .add_extension(x509.KeyUsage(True, False, True, False, False, False, False, False, False), critical=True)
+            .sign(key, hashes.SHA256()))
+    pfx = pkcs12.serialize_key_and_certificates(name.encode(), key, cert, None,
+                                                serialization.BestAvailableEncryption(password.encode()))
+    return cert.public_bytes(serialization.Encoding.DER), pfx
+
+
+def encrypt_for(src: str, dst: str, certs, aes256: bool = True) -> None:
+    """Encrypt src for the DER certificates with pyHanko (AES-256 = adbe.pkcs7.s5 v5, else AES-128 v4)."""
+    from asn1crypto import x509
+    reader, writer, pubkey = pubsec._pyhanko()
+    from pyhanko.pdf_utils.crypt import SecurityHandlerVersion
+    with open(src, "rb") as f:
+        w = writer.copy_into_new_writer(reader.PdfFileReader(io.BytesIO(f.read())))
+    kw = {} if aes256 else {"version": SecurityHandlerVersion.RC4_OR_AES128, "keylen_bytes": 16}
+    w.encrypt_pubkey([x509.Certificate.load(c) for c in certs], pdf_mac=False, **kw)
+    with open(dst, "wb") as f:
+        w.write(f)
+
+
+class Ids:
+    """Alice and Bob are recipients, Carol is not."""
+    def __init__(self, folder: str):
+        self.folder = folder
+        for name in ("alice", "bob", "carol"):
+            cer, pfx = make_identity(name.title())
+            setattr(self, name + "_cer", cer)
+            with open(self.pfx(name), "wb") as f:
+                f.write(pfx)
+        self.plain = os.path.join(folder, "plain.pdf")
+        make_pdf(self.plain, 3)
+        self.locked = os.path.join(folder, "locked.pdf")
+        encrypt_for(self.plain, self.locked, [self.alice_cer, self.bob_cer])
+
+    def pfx(self, name: str) -> str:
+        return os.path.join(self.folder, name + ".pfx")
+
+    def key(self, name: str):
+        return pubsec.load_key(self.pfx(name), PFX_PASSWORD)
+
+
+class PubSecTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.ids = Ids(cls.tmp.name)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        set_language("en")
+
+    def tearDown(self):
+        set_language("ko")
+
+    def out(self, name="out.pdf"):
+        return os.path.join(self.tmp.name, name)
+
+    def test_detect(self):
+        self.assertTrue(pubsec.is_pubsec(self.ids.locked))
+        self.assertFalse(pubsec.is_pubsec(self.ids.plain))
+        with self.assertRaises(CertificateRequired):
+            PdfDocument(self.ids.locked)
+
+    def test_open_with_key(self):
+        for aes256 in (True, False):
+            path = self.out(f"v{aes256}.pdf")
+            encrypt_for(self.ids.plain, path, [self.ids.alice_cer], aes256)
+            doc = PdfDocument(path, self.ids.key("alice"))
+            try:
+                self.assertEqual(doc.page_count, 3)
+                self.assertIn("page 2 marker", doc.page_text(1))
+                copy = doc.reopen()          # render/search copies decrypt with the same key
+                self.assertIn("page 3 marker", copy.page_text(2))
+                copy.close()
+            finally:
+                doc.close()
+
+    def test_errors(self):
+        with self.assertRaises(CertificateRequired) as cm:
+            PdfDocument(self.ids.locked, self.ids.key("carol"))
+        self.assertEqual(str(cm.exception), tr("cert.err_not_recipient", name="Carol"))
+        with self.assertRaises(pubsec.CertError) as cm:
+            pubsec.load_key(self.ids.pfx("alice"), "wrong")
+        self.assertEqual(str(cm.exception), tr("cert.err_password"))
+        with self.assertRaises(pubsec.CertError):
+            pubsec.load_key(self.ids.plain, "")             # not a .pfx
+        with self.assertRaises(pubsec.CertError):
+            pubsec.load_key(self.out("missing.pfx"), "x")
+
+    def test_save_keeps_recipients(self):
+        doc = PdfDocument(self.ids.locked, self.ids.key("alice"))
+        try:
+            doc.delete([0])
+            doc.save(self.out("kept.pdf"))                  # select() path
+            self.assertEqual(doc.page_count, 2)             # reopened from the saved file with the same key
+            doc.insert_blank(2, (595, 842))
+            doc.save(self.out("kept2.pdf"))                 # _build() path
+        finally:
+            doc.close()
+        for name, pages in (("kept.pdf", 2), ("kept2.pdf", 3)):
+            with self.assertRaises(CertificateRequired):
+                PdfDocument(self.out(name))
+            other = PdfDocument(self.out(name), self.ids.key("bob"))   # the other recipient still opens it
+            self.assertEqual(other.page_count, pages)
+            other.close()
+
+    def test_save_with_password_replaces_certificate(self):
+        doc = PdfDocument(self.ids.locked, self.ids.key("alice"))
+        try:
+            self.assertTrue(doc.has_password)
+            doc.save(self.out("plainout.pdf"), "")
+            self.assertIsNone(doc.cert_key)
+            doc.save(self.out("pw.pdf"), "secret")
+        finally:
+            doc.close()
+        with pymupdf.open(self.out("plainout.pdf")) as d:
+            self.assertFalse(d.needs_pass)
+        with pymupdf.open(self.out("pw.pdf")) as d:
+            self.assertTrue(d.needs_pass)
+            self.assertTrue(d.authenticate("secret"))
+
+
+class WindowTest(unittest.TestCase):
+    """MainWindow asks for the certificate until it opens the file; a key opens later files without asking."""
+
+    def test_open_asks_once(self):
+        from PySide6.QtWidgets import QApplication
+        from app.main_window import MainWindow
+        from app.settings import Settings
+        QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as folder:
+            ids = Ids(folder)
+            second = os.path.join(folder, "second.pdf")
+            encrypt_for(ids.plain, second, [ids.bob_cer])
+            win = MainWindow(Settings(os.path.join(folder, "s.ini")))
+            answers = [(ids.pfx("carol"), PFX_PASSWORD), (ids.pfx("bob"), "bad"), (ids.pfx("bob"), PFX_PASSWORD)]
+            asked = []
+
+            def ask(filename, pfx, error):
+                asked.append((filename, error))
+                return answers.pop(0) if answers else None
+            win.ask_certificate = ask
+            try:
+                self.assertTrue(win.open_path(ids.locked))
+                self.assertEqual(len(asked), 3)
+                self.assertEqual(asked[0][1], "")
+                self.assertTrue(asked[1][1] and asked[2][1])          # errors shown on the retries
+                self.assertEqual(win.settings.cert_path(), ids.pfx("bob"))
+                self.assertTrue(win.open_path(second))               # Bob's key is reused
+                self.assertEqual(len(asked), 3)
+                self.assertEqual(win.view.document().page_count, 3)
+            finally:
+                for v in win.views():
+                    v.document().history.clear()
+                win.close()
+
+
+def write_samples(folder: str) -> None:
+    """Sample files for a manual check in the app or in Adobe Acrobat (password of every .pfx: "test")."""
+    os.makedirs(folder, exist_ok=True)
+    ids = Ids(folder)
+    for name in ("alice", "bob", "carol"):
+        with open(os.path.join(folder, name + ".cer"), "wb") as f:
+            f.write(getattr(ids, name + "_cer"))
+    print("Written to", folder, "- locked.pdf opens with alice.pfx or bob.pfx, not carol.pfx")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        write_samples(sys.argv[1])
+    else:
+        unittest.main()

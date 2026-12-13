@@ -10,6 +10,7 @@ The user is on Claude Pro → save tokens: **one step per session**, keep files 
 - Python 3.14, venv `.venv` (run with `run.bat`, tests with `.venv\Scripts\python -m unittest`)
 - UI: `PySide6-Essentials` (QtCore/QtGui/QtWidgets; QtPrintSupport only lazily in `app/printing.py` — no other Qt modules)
 - PDF: `PyMuPDF==1.28.2` pinned (2.x pulls in heavy dependencies such as onnxruntime and numpy)
+- Certificate security: `pyHanko==0.38.2` (MIT; brings cryptography, asn1crypto, certvalidator, aiohttp, tzlocal) — lazy, only for PubSec files
 - Conversion: `pdf2docx==0.5.13` (MIT; brings opencv-headless, numpy, lxml, python-docx, fonttools) — lazy, optional
 - Distribution: PyInstaller **one-folder** (LGPL Qt requirement) + Inno Setup 6. The user builds the exe.
   Repository: https://github.com/sukhwan/yolong-pdf-reader (modelled on `C:\ws\python\YolongViewer`). Session 14
@@ -40,6 +41,7 @@ core/layout.py          row grouping and page rectangles per view mode (continuo
 core/page_ops.py        PageRef page list, edit commands (rotate/delete/move/insert), History (Undo/Redo, modified flag)
 core/search.py          search (SearchJob thread, per-tab SearchState) and text extraction
 core/hwp.py             .hwp 5 (OLE compound file) → HTML of text and tables, standard library only (session 14)
+core/pubsec.py          certificate security (session 15): detect /Adobe.PubSec, load a .pfx key, decrypt/re-encrypt via pyHanko (lazy)
 core/formats.py         IMAGE_EXTS / OPEN_EXTS (no imports, so the UI can filter drops without loading PyMuPDF)
 core/i18n.py            UI string dictionaries (KO/EN) and tr("key", name=value) — Qt-free, also used by core messages
 core/locales/           other UI languages (session 12.7): ja, zh_CN, zh_TW, de, fr, es, ru, mn — one STRINGS dict each, loaded lazily
@@ -423,6 +425,29 @@ tests/                  unittest
   Not read: pictures (BinData), character styles (bold/size), equations, charts, original page layout. Tests
   build .hwp files with their own minimal compound-file writer (`tests/test_hwp.py`).
 
+- Certificate security (session 15, step 1 = open): PDFs encrypted for recipients' certificates
+  (`/Filter /Adobe.PubSec`, SubFilter adbe.pkcs7.s4/s5). **MuPDF can't open them** (FileDataError), so
+  `PdfDocument._open()` checks `pubsec.is_pubsec()` (byte scan for "Adobe.PubSec": the /Encrypt dict is never
+  in an encrypted object stream) on failure or needs_pass and raises `CertificateRequired` (a DocumentError).
+  `PdfDocument(path, key)` with a `pubsec.Key` (from `load_key(pfx, password)`, cryptography's pkcs12 →
+  asn1crypto objects; **not** pyHanko's `load_pkcs12`, which logs and returns None) decrypts with pyHanko
+  (`PdfFileReader.decrypt_pubkey` + `copy_into_new_writer` → plain bytes) and opens the bytes in memory; cached in
+  `_converted` per (path, mtime, size, key). **The Key is the source's "password"** in `_sources`, so reopen()
+  copies, inserted PubSec sources and `_open_retry` work unchanged; `cert_key` returns it. Saving policy
+  (proposed to the user): Save / Save As **keep the certificate security** — the plain temp file is encrypted
+  again with the original's authenticated security handler (`pubsec.encrypt_like`: same file key and
+  /Recipients, so every original recipient can still open it); Save with Password replaces it with a password
+  or removes it; Extract and Convert write unencrypted files (like password files). UI: `_open_document` →
+  `_open_with_certificate()`: keys already loaded in this window (`_cert_keys`) are tried first, then
+  `ask_certificate(filename, pfx, error)` (ui/dialogs/cert_dialog.py; replaced in tests) until it opens; the
+  last .pfx path (never the password) is `Settings.cert_path()`. Errors: wrong password / not a pfx
+  (`cert.err_password`), .cer without key, not a recipient (CN named). **Packaging**: pyHanko's
+  `copy_into_new_writer` imports `pyhanko.sign` (→ timestamps → aiohttp), so aiohttp & co. are bundled (never
+  used: no network); oscrypto is excluded in build_exe.bat (not imported at runtime). The DSA deprecation
+  warning pyHanko's import triggers is filtered. Adds about 20–25 MB to the folder (cryptography's Rust
+  module ~10 MB), roughly +8 MB to the setup. `python -m tests.test_pubsec <folder>` writes sample files
+  (alice/bob/carol .pfx with password "test", .cer, locked.pdf for Alice and Bob) for manual checks.
+
 ## Known bugs / fixes (session 13)
 - Render worker: `set_document()` clears `_current`; otherwise a page being rendered for the old generation
   made `request()` skip the same page for the new one (a new highlight/note stayed invisible until scrolling).
@@ -457,3 +482,4 @@ tests/                  unittest
 | 12.7 | UI in 8 more languages (ja, zh_CN, zh_TW, de, fr, es, ru, mn; lazy `core/locales`), installer languages, Noto Sans fallback for note text (accented Latin, Cyrillic), warning for characters no note font has (CJK) | ✅ Done |
 | 13 | Bug fixes from real use and a code review (see "Known bugs / fixes"); renamed to "Yolong PDF Reader"; v1.0.0 released | ✅ Done |
 | 14 | Thumbnail size (Ctrl+wheel / context menu, not saved); Save with Password (AES-256, or remove a password); images → PDF (open/insert png, jpg, ... fitted to A4); night mode; option (off by default) to reopen a file at its last page (and hand-set zoom), remembered for 100 files; toolbar buttons for continuous / single / two pages (drawn icons, same actions as View menu); zoom in/out buttons show a magnifier +/- icon, fit width/page a page with ↔ / ↕; checked toolbar buttons light gray (`TOOLBAR_STYLE` in app/main_window.py); full screen reading mode (F11); slideshow, full screen and recent files (drop-down after Open) toolbar buttons; text and image watermark (color, opacity, angle, pages, live preview); open .hwp 5 documents (text and tables, no Hancom Office needed); search in the side panel with a result list (page + context, click to go); files opened from Explorer: an open file goes to its window, others to the current window or a new one (View menu); start page lists up to 10 recent files above the open/drop hint; compact window: ☰ Menu button with hidden menu bar (Alt shows it, View > Menu Bar to keep it), tab bar only for 2+ documents, status bar off by default | ✅ Done |
+| 15 | Certificate security (pyHanko, lazy): ① open PubSec files with a .pfx + password (keys reused per window, clear errors), Save keeps the recipients; ② encrypted attachments only; ③ encrypt for recipients' certificates; ④ create a self-signed certificate | ① done, awaiting user check |

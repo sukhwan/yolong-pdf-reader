@@ -18,6 +18,7 @@ if exist ".venv\Scripts\python.exe" set PY=.venv\Scripts\python.exe
   --add-data "resources\brand\yolong_icon_1024.png;resources\brand" ^
   --collect-submodules core.locales ^
   --exclude-module tkinter ^
+  --exclude-module oscrypto ^
   main.py
 if errorlevel 1 goto :fail
 

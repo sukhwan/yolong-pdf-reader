@@ -215,6 +215,13 @@ class Settings:
     def set_text_size(self, size: int) -> None:
         self._s.setValue("annot/text_size", int(size))
 
+    # --- Certificate security: the last .pfx/.p12 file used to open a file (never its password) ---
+    def cert_path(self) -> str:
+        return str(self._s.value("cert/pfx", ""))
+
+    def set_cert_path(self, path: str) -> None:
+        self._s.setValue("cert/pfx", path)
+
     # --- Language ("" = follow the system locale) ---
     def language(self) -> str:
         return str(self._s.value("language", ""))

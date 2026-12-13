@@ -23,6 +23,26 @@ PACKAGES = {
     "fire": "fire",
     "termcolor": "termcolor",
     "typing-extensions": "typing_extensions",
+    # certificate security (session 15)
+    "pyhanko": "pyHanko",
+    "pyhanko-certvalidator": "pyhanko-certvalidator",
+    "cryptography": "cryptography",
+    "cffi": "cffi",
+    "pycparser": "pycparser",
+    "asn1crypto": "asn1crypto",
+    "aiohttp": "aiohttp",
+    "aiohappyeyeballs": "aiohappyeyeballs",
+    "aiosignal": "aiosignal",
+    "attrs": "attrs",
+    "frozenlist": "frozenlist",
+    "multidict": "multidict",
+    "propcache": "propcache",
+    "yarl": "yarl",
+    "idna": "idna",
+    "certifi": "certifi",
+    "tzlocal": "tzlocal",
+    "tzdata": "tzdata",
+    "uritools": "uritools",
 }
 LICENSE_NAME = re.compile(r"(licen[cs]e|copying|notice)", re.I)
 
