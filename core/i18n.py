@@ -240,6 +240,10 @@ KO = {
     "wm.no_image": "이미지 파일을 고르세요.",
     "wm.bad_image": "이미지를 읽을 수 없습니다.",
     "filter.wm_image": "이미지 (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff)",
+    "panel.search": "검색",
+    "search.page_label": "{page}쪽",
+    "search.list_limit": "목록에는 처음 {n}개만 표시합니다",
+    "start.recent": "최근 파일",
 }
 
 EN = {
@@ -459,6 +463,10 @@ EN = {
     "wm.no_image": "Choose an image file.",
     "wm.bad_image": "The image can't be read.",
     "filter.wm_image": "Images (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff)",
+    "panel.search": "Search",
+    "search.page_label": "p. {page}",
+    "search.list_limit": "Only the first {n} results are listed",
+    "start.recent": "Recent Files",
 }
 
 TABLES = {"ko": KO, "en": EN}   # other languages are added by table() on first use

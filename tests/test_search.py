@@ -4,6 +4,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -16,6 +17,8 @@ from core import i18n
 from core.document import PdfDocument
 from core.layout import MODE_SINGLE
 from core.search import Match, SearchJob, SearchState, extract_text, search_document
+from ui import search_panel
+from ui.search_panel import HTML_ROLE
 
 app = QApplication.instance() or QApplication([])
 
@@ -144,7 +147,7 @@ class SearchUiTest(unittest.TestCase):
         pump(0.02)
 
     def search(self, text):
-        bar = self.win.search_bar
+        bar = self.win.search_panel
         self.win.a_find.trigger()
         bar.edit.setText(text)
         bar.start_search()
@@ -249,13 +252,67 @@ class SearchUiTest(unittest.TestCase):
     def test_typing_debounce_starts_search(self):
         w = self.win
         w.open_path(self.small)
-        bar = w.search_bar
+        bar = w.search_panel
         w.a_find.trigger()
         bar.edit.setText("pag")
         bar.edit.textEdited.emit("pag")
         pump(0.5)
         self.wait_done(bar)
         self.assertEqual(len(w.view.search_state.matches), 30)
+
+    def test_result_list(self):
+        """The side panel lists every hit with its page and line; clicking or the arrow keys go there."""
+        w = self.win
+        w.open_path(self.small)
+        bar = self.search("world")
+        self.wait_done(bar)
+        self.assertIs(w.side_tabs.currentWidget(), bar)       # Ctrl+F opened the search tab of the side panel
+        self.assertGreaterEqual(w.dock.width(), w.SEARCH_WIDTH)
+        st = w.view.search_state
+        self.assertEqual(bar.results.count(), 3)
+        m = st.matches[1]
+        self.assertEqual((m.before, m.hit, m.after), ("안녕하세요 ", "world", ""))
+        html = bar.results.item(1).data(HTML_ROLE)
+        self.assertIn("p. 15", html)
+        self.assertIn("<b>world</b>", html)
+        self.assertEqual(bar.results.currentRow(), st.index)  # the list follows F3
+        bar.results.setCurrentRow(2)                          # choosing a row goes there
+        self.assertEqual((st.index, w.view.page()), (2, 24))
+        self.assertEqual(bar.status.text(), "3 of 3")
+        w.a_find_prev.trigger()
+        self.assertEqual(bar.results.currentRow(), 1)
+
+    def test_panel_comes_back_as_it_was(self):
+        w = self.win
+        w.open_path(self.small)
+        w.dock.hide()
+        w.side_tabs.setCurrentWidget(w.outline)
+        bar = self.search("world")
+        self.assertTrue(w.dock.isVisible())
+        self.wait_done(bar)
+        bar.close_bar()                                       # Esc: back to the hidden panel on its outline tab
+        self.assertFalse(w.dock.isVisible())
+        self.assertIs(w.side_tabs.currentWidget(), w.outline)
+        self.assertEqual(bar.results.count(), 0)
+        self.assertEqual(w.settings.side_tab(), 1)            # the search tab is never the remembered tab
+        w.dock.show()
+        self.search("world")
+        self.assertTrue(w.dock.isVisible())
+        bar.close_bar()
+        self.assertTrue(w.dock.isVisible())                   # it was open before: it stays open
+
+    def test_list_limit(self):
+        w = self.win
+        w.open_path(self.small)
+        with mock.patch.object(search_panel, "MAX_LIST", 10):    # 30 hits, 10 listed
+            bar = self.search("page")
+            self.wait_done(bar)
+            self.assertEqual(len(w.view.search_state.matches), 30)
+            self.assertEqual(bar.results.count(), 10)
+            self.assertIn("10", bar.status.text())
+            w.a_find_prev.trigger()                               # hit 30: F3 still reaches unlisted hits
+            self.assertEqual((w.view.search_state.index, w.view.page()), (29, 29))
+            self.assertEqual(bar.results.currentRow(), -1)
 
     def test_save_text(self):
         w = self.win

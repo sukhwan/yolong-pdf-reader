@@ -215,4 +215,8 @@ STRINGS = {
     "wm.no_image": "Choisissez un fichier image.",
     "wm.bad_image": "Impossible de lire l'image.",
     "filter.wm_image": "Images (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff)",
+    "panel.search": "Recherche",
+    "search.page_label": "p. {page}",
+    "search.list_limit": "Seuls les {n} premiers résultats sont listés",
+    "start.recent": "Fichiers récents",
 }

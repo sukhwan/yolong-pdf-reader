@@ -150,9 +150,9 @@ class EditingTest(unittest.TestCase):
 
     def test_search_results_refresh_after_edit(self):
         w = self.win
-        w.search_bar.open()
-        w.search_bar.edit.setText("page 3")
-        w.search_bar.start_search()
+        w.search_panel.open()
+        w.search_panel.edit.setText("page 3")
+        w.search_panel.start_search()
         deadline = time.monotonic() + 5
         while not self.view.search_state.done and time.monotonic() < deadline:
             pump(0.02)
@@ -170,9 +170,9 @@ class EditingTest(unittest.TestCase):
         w.delete_pages([5])
         w.move_pages([4], 0)
         expect = self.texts()
-        w.search_bar.open()
-        w.search_bar.edit.setText("marker")
-        w.search_bar.start_search()            # saving works even while the search thread has the file open
+        w.search_panel.open()
+        w.search_panel.edit.setText("marker")
+        w.search_panel.start_search()            # saving works even while the search thread has the file open
         self.assertTrue(w.save())
         self.assertEqual(w.tabs.tabText(0), "doc.pdf")
         self.assertFalse(self.doc.modified)

@@ -215,4 +215,8 @@ STRINGS = {
     "wm.no_image": "Зургийн файл сонгоно уу.",
     "wm.bad_image": "Зургийг уншиж чадсангүй.",
     "filter.wm_image": "Зураг (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff)",
+    "panel.search": "Хайлт",
+    "search.page_label": "{page}-р хуудас",
+    "search.list_limit": "Жагсаалтад зөвхөн эхний {n} үр дүнг харуулна",
+    "start.recent": "Сүүлийн файлууд",
 }

@@ -76,6 +76,37 @@ class TabsTest(unittest.TestCase):
         while view._cache.get((page, view._zoom_key())) is None and time.monotonic() < deadline:
             pump(0.02)
 
+    def test_start_page_lists_recent_files(self):
+        """With no document open, the window lists the recent files (click opens one) above the hint."""
+        w = self.win
+        page = w.empty
+        self.assertIs(w.stack.currentWidget(), page)
+        self.assertFalse(page.column.isVisible())             # nothing opened yet: only the hint
+        self.assertTrue(page.hint.isVisible())
+        for p in self.pdfs:
+            w.open_path(p)
+        missing = os.path.join(self.tmp.name, "gone.pdf")
+        self.settings.add_recent(missing)
+        while w.tabs.count():
+            w.close_tab(0)
+        pump(0.02)
+        self.assertIs(w.stack.currentWidget(), page)
+        self.assertEqual([b.toolTip() for b in page.buttons], [missing] + self.pdfs[::-1])
+        self.assertFalse(page.buttons[0].isEnabled())         # a file that no longer exists is grayed out
+        self.assertTrue(page.buttons[1].text().startswith("c.pdf\n"))
+        page.buttons[2].click()                               # b.pdf
+        self.assertEqual(os.path.basename(w.view.document().path), "b.pdf")
+        w.close_tab(0)
+        w._clear_recent()
+        self.assertEqual(page.buttons, [])
+        self.assertFalse(page.column.isVisible())
+
+    def test_start_page_shows_at_most_ten(self):
+        for i in range(12):
+            self.settings.add_recent(os.path.join(self.tmp.name, f"x{i}.pdf"))
+        self.win.empty.refresh()
+        self.assertEqual(len(self.win.empty.buttons), 10)
+
     def test_settings_use_ini_not_registry(self):
         self.win._set_view_mode(MODE_SINGLE)
         self.settings._s.sync()

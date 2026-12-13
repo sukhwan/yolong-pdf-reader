@@ -24,7 +24,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QActionGroup, QIntValidator, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDockWidget, QFileDialog, QLabel,
                                QLineEdit, QMainWindow, QMessageBox, QProgressDialog,
-                               QStackedWidget, QStyle, QTabWidget, QToolButton, QVBoxLayout, QWidget)
+                               QStackedWidget, QStyle, QTabWidget, QToolButton, QWidget)
 
 from app.annotate import AnnotateMixin
 from app.chrome import ChromeMixin
@@ -36,7 +36,8 @@ from core.layout import MODE_CONTINUOUS, MODE_SINGLE, MODE_TWO
 from ui.outline_panel import OutlinePanel
 from ui.page_view import FIT_NONE, FIT_PAGE, FIT_WIDTH, ZOOM_STEPS, PageView
 from ui.render_worker import RenderWorker
-from ui.search_bar import SearchBar
+from ui.search_panel import SearchPanel
+from ui.start_page import StartPage
 from ui.thumbnail_panel import ThumbnailPanel
 
 CONVERT_EXT = {"image": ".png", "docx": ".docx", "xlsx": ".xlsx", "pptx": ".pptx"}  # File > Convert, default extension
@@ -113,19 +114,12 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         self.tabs.setTabBarAutoHide(True)      # no tab bar for a single document (more room for the page)
         self.tabs.tabCloseRequested.connect(self.close_tab)
         self.tabs.currentChanged.connect(self._on_tab_changed)
-        self.empty = QLabel(tr("empty.hint"), self)
-        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty.setStyleSheet("background:#525659; color:#dcdcdc;")
-        self.search_bar = SearchBar(self)
-        doc_area = QWidget(self)
-        box = QVBoxLayout(doc_area)
-        box.setContentsMargins(0, 0, 0, 0)
-        box.setSpacing(0)
-        box.addWidget(self.search_bar)
-        box.addWidget(self.tabs)
+        self.empty = StartPage(self.settings.recent_files, self)     # no document open: recent files + hint
+        self.empty.openRequested.connect(self.open_path)
+        self.search_panel = SearchPanel(self)      # a tab of the side panel (built with the dock below)
         self.stack = QStackedWidget(self)
         self.stack.addWidget(self.empty)
-        self.stack.addWidget(doc_area)
+        self.stack.addWidget(self.tabs)
         self.setCentralWidget(self.stack)
         self.setAcceptDrops(True)
         self._build_side_panel()
@@ -185,8 +179,14 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         self.side_tabs = QTabWidget(self)
         self.side_tabs.addTab(self.thumbs, tr("panel.thumbs"))
         self.side_tabs.addTab(self.outline, tr("panel.outline"))
-        self.side_tabs.setCurrentIndex(self.settings.side_tab())
-        self.side_tabs.currentChanged.connect(self.settings.set_side_tab)
+        self.side_tabs.addTab(self.search_panel, tr("panel.search"))
+        # the search tab is opened by Ctrl+F only, so it is never the remembered tab
+        self.side_tabs.setCurrentIndex(min(self.settings.side_tab(), 1))
+        self.side_tabs.currentChanged.connect(
+            lambda i: i != self.side_tabs.indexOf(self.search_panel) and self.settings.set_side_tab(i))
+        self.search_panel.reveal = self._show_search_panel
+        self.search_panel.conceal = self._hide_search_panel
+        self._search_restore = None                # (dock visible, side tab) before Ctrl+F opened the search
         self.dock = QDockWidget(tr("panel.dock"), self)
         self.dock.setObjectName("side_dock")
         self.dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetClosable)
@@ -242,9 +242,9 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         self.a_extract = self._act(tr("act.extract"), lambda: self.extract_pages())
         self.a_watermark = self._act(tr("act.watermark"), lambda: self.add_watermark())
         self.a_remove_watermark = self._act(tr("act.remove_watermark"), lambda: self.remove_watermark())
-        self.a_find = self._act(tr("act.find"), self.search_bar.open, QKeySequence.StandardKey.Find)
-        self.a_find_next = self._act(tr("act.find_next"), lambda: self.search_bar.step(1), "F3")
-        self.a_find_prev = self._act(tr("act.find_prev"), lambda: self.search_bar.step(-1),
+        self.a_find = self._act(tr("act.find"), self.search_panel.open, QKeySequence.StandardKey.Find)
+        self.a_find_next = self._act(tr("act.find_next"), lambda: self.search_panel.step(1), "F3")
+        self.a_find_prev = self._act(tr("act.find_prev"), lambda: self.search_panel.step(-1),
                                      "Shift+F3")
         self.a_exit = self._act(tr("act.exit"), self.close, "Alt+F4")
         self.a_zoom_in = self._act(tr("act.zoom_in"), on(lambda v: v.zoom_in()), ["Ctrl++", "Ctrl+="])
@@ -450,6 +450,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
             return True
         doc = self._open_document(path)
         if doc is None:
+            self.empty.refresh()          # a missing file was dropped from the recent list
             return False
         view = self._add_tab(doc)
         self._restore_position(view)
@@ -588,7 +589,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         view.reload_document(sel[0] if sel else None)
         self.thumbs.select_pages(sel)
         self.outline.set_document(doc)
-        self.search_bar.document_changed()
+        self.search_panel.document_changed()
         self._update_tab_title(view)
         self._update_ui()
 
@@ -917,9 +918,9 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         # close the threads' file handles first (Windows file locking); a huge page may take a while to render
         if active:
-            self.search_bar.release()
+            self.search_panel.release()
         else:
-            self.search_bar.wait_cancelled()
+            self.search_panel.wait_cancelled()
         self.worker.release(30)
         try:
             doc.save(target, password)
@@ -940,7 +941,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
             QMessageBox.warning(self, APP_NAME, tr("msg.save_failed", path=target, err=err))
             return False
         if active:
-            self.search_bar.document_changed()
+            self.search_panel.document_changed()
         self.settings.add_recent(target)
         self._update_tab_title(view)
         self._update_ui()
@@ -1013,9 +1014,9 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
             view.set_active(gen)
         self.thumbs.set_document(doc)
         self.outline.set_document(doc)
-        self.search_bar.set_view(view)
-        if view is None:
-            self.search_bar.hide()
+        self.search_panel.set_view(view)
+        if view is None and self.search_panel.isVisible():
+            self.search_panel.close_bar()
         self.stack.setCurrentIndex(1 if view else 0)
         self._on_view_mode_changed()
         self._update_ui()
@@ -1031,9 +1032,34 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
             a.triggered.connect(lambda _=False, p=path: self.open_path(p))
         if files:
             m.addSeparator()
-            m.addAction(tr("recent.clear"), self.settings.clear_recent)
+            m.addAction(tr("recent.clear"), self._clear_recent)
         else:
             m.addAction(tr("recent.none")).setEnabled(False)
+
+    def _clear_recent(self):
+        self.settings.clear_recent()
+        self.empty.refresh()
+
+    # ---------------- Search panel ----------------
+    SEARCH_WIDTH = 280      # the side panel is widened to at least this for the result list
+
+    def _show_search_panel(self) -> None:
+        """Ctrl+F: the side panel on its search tab (shown, and widened if narrow); remembers how it was."""
+        if self.side_tabs.currentWidget() is not self.search_panel or self.dock.isHidden():
+            if self._search_restore is None:
+                self._search_restore = (not self.dock.isHidden(), self.side_tabs.currentIndex())
+        self.side_tabs.setCurrentWidget(self.search_panel)
+        self.dock.show()
+        if self.dock.width() < self.SEARCH_WIDTH:
+            self.resizeDocks([self.dock], [self.SEARCH_WIDTH], Qt.Orientation.Horizontal)
+
+    def _hide_search_panel(self) -> None:
+        """Closing the search puts the side panel back: its earlier tab, hidden again if Ctrl+F had opened it."""
+        visible, tab = self._search_restore or (not self.dock.isHidden(), 0)
+        self._search_restore = None
+        if self.side_tabs.currentWidget() is self.search_panel:
+            self.side_tabs.setCurrentIndex(tab)
+        self.dock.setVisible(visible)
 
     # ---------------- State updates ----------------
     def _update_ui(self):
@@ -1213,7 +1239,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
             self._remember_position(v)
         self.set_full_screen(False)      # save the normal geometry, not the full screen one
         self.settings.set_geometry(self.saveGeometry())
-        self.search_bar.shutdown()
+        self.search_panel.shutdown()
         self.worker.stop()
         for v in self.views():
             if v.document():

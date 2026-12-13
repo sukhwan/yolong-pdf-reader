@@ -215,4 +215,8 @@ STRINGS = {
     "wm.no_image": "請選擇圖片檔案。",
     "wm.bad_image": "無法讀取圖片。",
     "filter.wm_image": "圖片 (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff)",
+    "panel.search": "搜尋",
+    "search.page_label": "第 {page} 頁",
+    "search.list_limit": "清單僅顯示前 {n} 個結果",
+    "start.recent": "最近的檔案",
 }

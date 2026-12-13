@@ -19,6 +19,8 @@ from core.i18n import tr
 from core.page_ops import (Command, DeleteCmd, History, InsertCmd, MoveCmd, PageRef, RotateCmd,
                            blank_page, identity)
 
+CONTEXT_CHARS = 40      # search result list: characters of context kept on each side of a hit
+
 
 class DocumentError(Exception):
     """Raised when a file cannot be opened."""
@@ -369,6 +371,43 @@ class PdfDocument:
         page = self._docs[ref.source].load_page(ref.src)
         m = _display_matrix(page, ref.rot)
         return [tuple(r * m) for r in page.search_for(text)]
+
+    def search_page_context(self, index: int, text: str, reach: int = CONTEXT_CHARS):
+        """Like search_page, with the text around each hit for the result list:
+        [(rect, before, hit, after)]. The context is the rest of the hit's line, at most reach characters.
+        Built from the word list (extracted in C); a word the hit cuts through is split at estimated character
+        positions (its width shared evenly), close enough for a snippet. get_textbox() and rawdict were tried:
+        both loop over characters in Python, which held the interpreter lock and froze the UI during a
+        background search of a large file."""
+        ref = self.pages[index]
+        if ref.blank:
+            return []
+        page = self._docs[ref.source].load_page(ref.src)
+        tp = page.get_textpage()           # one text extraction for the search and every snippet
+        hits = page.search_for(text, textpage=tp)
+        if not hits:
+            return []
+        words = tp.extractWORDS()          # (x0, y0, x1, y1, word, block, line, n), in reading order
+        m = _display_matrix(page, ref.rot)
+        out = []
+        for r in hits:
+            cx, cy = (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
+            w0 = next((w for w in words if w[0] <= cx <= w[2] and w[1] <= cy <= w[3]), None)
+            line = [w for w in words if w[5] == w0[5] and w[6] == w0[6]] if w0 else []
+            parts = ["", "", ""]
+            for k, w in enumerate(line):
+                if k:
+                    parts[0 if w[0] <= r.x0 else (2 if w[0] >= r.x1 else 1)] += " "
+                if w[2] <= r.x0 or w[0] >= r.x1:      # wholly before / after the hit
+                    parts[0 if w[2] <= r.x0 else 2] += w[4]
+                    continue
+                step = (w[2] - w[0]) / max(1, len(w[4]))
+                for i, ch in enumerate(w[4]):
+                    x = w[0] + step * (i + 0.5)
+                    parts[0 if x < r.x0 else (2 if x > r.x1 else 1)] += ch
+            before, hit, after = parts
+            out.append((tuple(r * m), before[-reach:], hit.strip() or text, after[:reach]))
+        return out
 
     def page_text(self, index: int) -> str:
         ref = self.pages[index]

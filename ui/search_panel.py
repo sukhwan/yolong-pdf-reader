@@ -1,19 +1,73 @@
-"""Find bar (Ctrl+F).
+"""Search tab of the side panel (Ctrl+F), like the navigation pane of a word processor: a search box, the
+result count and a list of every hit with its page and the text around it (click to go there).
 
-Each tab keeps its search state in PageView.search_state. The bar shows the state of the current tab (set_view),
+Each tab keeps its search state in PageView.search_state. The panel shows the state of the current tab (set_view),
 and searching runs in the background with core.search.SearchJob (one at a time).
+The main window shows the panel through reveal() and hides it again through conceal() (callbacks it sets).
 Switching tabs cancels a running search; an unfinished search restarts when you come back.
 Worker-thread callbacks reach the UI thread via signals, and stale results are dropped by generation number (_job_id).
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QToolButton, QWidget
+import html
+
+from PySide6.QtCore import QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QTextDocument
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem, QStyle,
+                               QStyledItemDelegate, QStyleOptionViewItem, QToolButton, QVBoxLayout, QWidget)
 
 from core.i18n import tr
 from core.search import SearchJob
 
 DEBOUNCE_MS = 300
+MAX_LIST = 1000          # hits listed; F3 and the page highlights still use every hit
+HTML_ROLE = Qt.ItemDataRole.UserRole + 1
+MAX_LINES = 2            # every result row is this many lines high (the snippet is clipped to it)
+BEFORE_CHARS = 18        # context shown before the hit (the rest of the line follows the hit)
+
+
+def snippet(m) -> str:
+    """Rich text of one result: page label, then the hit in bold inside its line."""
+    before = m.before if len(m.before) <= BEFORE_CHARS else "…" + m.before[-BEFORE_CHARS:]
+    after = m.after + ("…" if m.after else "")
+    return (f'<span style="color:#7a7a7a">{html.escape(tr("search.page_label", page=m.page + 1))}</span>'
+            f"&nbsp; {html.escape(before)}<b>{html.escape(m.hit)}</b>{html.escape(after)}")
+
+
+class _Snippets(QStyledItemDelegate):
+    """Draws a result's rich text, wrapped to the list width and clipped to MAX_LINES lines. Every row has the
+    same height (uniform item sizes): Qt then asks Python for a size once, not for every row on every update;
+    each such call waits for the search thread to hand over the interpreter lock, which froze the UI."""
+
+    def _doc(self, option, index, width: int) -> QTextDocument:
+        d = QTextDocument()
+        d.setDefaultFont(option.font)
+        d.setDocumentMargin(3)
+        d.setHtml(index.data(HTML_ROLE) or "")
+        d.setTextWidth(max(40, width))
+        return d
+
+    def _max_height(self, option) -> int:
+        return option.fontMetrics.lineSpacing() * MAX_LINES + 6
+
+    def paint(self, painter, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""
+        style = opt.widget.style() if opt.widget else None
+        if style is not None:
+            style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+        d = self._doc(opt, index, opt.rect.width())
+        painter.save()
+        painter.translate(opt.rect.topLeft())
+        painter.setClipRect(QRect(0, 0, opt.rect.width(), opt.rect.height()))
+        d.drawContents(painter)
+        painter.restore()
+
+    def sizeHint(self, option, index):
+        view = self.parent()
+        width = view.viewport().width() if view is not None else 200
+        return QSize(width, self._max_height(option))
 
 
 class _Edit(QLineEdit):
@@ -31,7 +85,7 @@ class _Edit(QLineEdit):
             super().keyPressEvent(event)
 
 
-class SearchBar(QWidget):
+class SearchPanel(QWidget):
     _batchFound = Signal(int, object)   # worker thread -> UI thread
     _finished = Signal(int, bool)
 
@@ -41,22 +95,39 @@ class SearchBar(QWidget):
         self._job: SearchJob | None = None
         self._cancelled: list[SearchJob] = []   # cancelled jobs whose thread may still hold the file open
         self._job_id = 0
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(6, 2, 6, 2)
-        lay.addWidget(QLabel(tr("search.label"), self))
+        self._syncing = False
+        self.reveal = lambda: None        # set by the main window: show the side panel on this tab
+        self.conceal = lambda: None       # set by the main window: put the side panel back as it was
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(4, 4, 4, 4)
+        outer.setSpacing(4)
+        lay = QHBoxLayout()
+        lay.setSpacing(2)
         self.edit = _Edit(self)
         self.edit.setPlaceholderText(tr("search.placeholder"))
-        self.edit.setFixedWidth(260)
+        self.edit.setToolTip(tr("search.placeholder"))
         self.edit.setClearButtonEnabled(True)
-        lay.addWidget(self.edit)
+        lay.addWidget(self.edit, 1)
         self.prev_btn = self._button("▲", tr("search.prev_tip"), lambda: self.step(-1))
         self.next_btn = self._button("▼", tr("search.next_tip"), lambda: self.step(1))
         lay.addWidget(self.prev_btn)
         lay.addWidget(self.next_btn)
-        self.status = QLabel(self)
-        lay.addWidget(self.status)
-        lay.addStretch(1)
         lay.addWidget(self._button("✕", tr("search.close_tip"), self.close_bar))
+        outer.addLayout(lay)
+        self.status = QLabel(self)
+        self.status.setWordWrap(True)
+        outer.addWidget(self.status)
+        self.results = QListWidget(self)
+        self.results.setItemDelegate(_Snippets(self.results))
+        self.results.setUniformItemSizes(True)
+        self.results.setResizeMode(QListView.ResizeMode.Adjust)     # rewrap rows when the panel is resized
+        self.results.setVerticalScrollMode(QListView.ScrollMode.ScrollPerPixel)
+        self.results.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.results.setStyleSheet("QListWidget::item { border-bottom: 1px solid #e6e6e6; }"
+                                   "QListWidget::item:selected { background: #dcdcdc; color: black; }")
+        self.results.currentRowChanged.connect(self._on_row)
+        self.results.itemClicked.connect(lambda it: self._on_row(self.results.row(it)))
+        outer.addWidget(self.results, 1)
         self._debounce = QTimer(self, singleShot=True, interval=DEBOUNCE_MS,
                                 timeout=self.start_search)
         self.edit.textEdited.connect(lambda _: self._debounce.start())
@@ -64,7 +135,6 @@ class SearchBar(QWidget):
         self.edit.escaped.connect(self.close_bar)
         self._batchFound.connect(self._on_batch)
         self._finished.connect(self._on_finished)
-        self.hide()
 
     def _button(self, text, tip, slot) -> QToolButton:
         b = QToolButton(self)
@@ -88,6 +158,7 @@ class SearchBar(QWidget):
         self._view = view
         st = self.state()
         self.edit.setText(st.query if st else "")
+        self._fill()
         if st is not None and not st.done and self.isVisible():
             self.start_search()      # restart the cancelled search
         self._refresh()
@@ -95,7 +166,7 @@ class SearchBar(QWidget):
     def open(self) -> None:
         if self._view is None:
             return
-        self.show()
+        self.reveal()
         self.edit.setFocus()
         self.edit.selectAll()
         st = self.state()
@@ -103,7 +174,7 @@ class SearchBar(QWidget):
             self.start_search()
 
     def close_bar(self) -> None:
-        """Close the bar: clear the current tab's search and focus the document."""
+        """Close the search: clear the current tab's search, put the side panel back and focus the document."""
         self._cancel_job()
         self._debounce.stop()
         st = self.state()
@@ -112,7 +183,8 @@ class SearchBar(QWidget):
             self._view.update_search()
             self._view.setFocus()
         self.edit.clear()
-        self.hide()
+        self.results.clear()
+        self.conceal()
         self._refresh()
 
     def start_search(self) -> None:
@@ -123,6 +195,7 @@ class SearchBar(QWidget):
         self._cancel_job()
         text = self.edit.text()
         st.reset(text, self._view.page())
+        self.results.clear()
         self._view.update_search()
         if not st.done:
             self._job_id += 1
@@ -162,6 +235,7 @@ class SearchBar(QWidget):
         if jid != self._job_id or self._view is None:
             return
         st = self.state()
+        self._append(batch)
         if st.add(batch):
             self._view.show_match(st.current())
         self._view.update_search()
@@ -180,12 +254,46 @@ class SearchBar(QWidget):
             st.done = True
         self._refresh()
 
+    def _append(self, batch) -> None:
+        room = MAX_LIST - self.results.count()
+        for m in batch[:max(0, room)]:
+            item = QListWidgetItem()
+            item.setData(HTML_ROLE, snippet(m))
+            self.results.addItem(item)
+
+    def _fill(self) -> None:
+        """List the current tab's results (after a tab switch)."""
+        self.results.clear()
+        st = self.state()
+        if st is not None:
+            self._append(st.matches)
+
+    def _on_row(self, row: int) -> None:
+        """A result was clicked or chosen with the arrow keys: go there."""
+        st = self.state()
+        if self._syncing or st is None or not 0 <= row < len(st.matches):
+            return
+        st.index = row
+        self._view.show_match(st.current())
+        self._view.update_search()
+        self._refresh()
+
     def _refresh(self) -> None:
         st = self.state()
-        self.status.setText(st.label() if st else "")
+        text = st.label() if st else ""
+        if st and len(st.matches) > MAX_LIST:
+            text += "\n" + tr("search.list_limit", n=MAX_LIST)
+        self.status.setText(text)
         has = bool(st and st.matches)
         self.prev_btn.setEnabled(has)
         self.next_btn.setEnabled(has)
+        row = st.index if st and st.index < self.results.count() else -1
+        if self.results.currentRow() != row:
+            self._syncing = True
+            self.results.setCurrentRow(row)
+            self._syncing = False
+        if row >= 0:
+            self.results.scrollToItem(self.results.item(row))
 
     def release(self, timeout: float = 10.0) -> None:
         """Stop every search thread and wait until they have closed the file (before saving). Earlier cancelled

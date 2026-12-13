@@ -160,9 +160,9 @@ class WindowMergeTest(test_editing.EditingTest):
         self.assertEqual(w.thumbs.selected_pages(), [2, 3])
         self.assertEqual(w.tabs.tabText(0), "doc.pdf *")
         self.assertIsNotNone(self.wait_render(2))    # the worker's copy opened extra.pdf
-        w.search_bar.open()
-        w.search_bar.edit.setText("x2")
-        w.search_bar.start_search()
+        w.search_panel.open()
+        w.search_panel.edit.setText("x2")
+        w.search_panel.start_search()
         deadline = time.monotonic() + 5
         while not self.view.search_state.done and time.monotonic() < deadline:
             pump(0.02)

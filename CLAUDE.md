@@ -46,8 +46,9 @@ core/annotations.py     Highlight, TextNote, FileEdit (in PageRef.annots), FileA
 core/export/            conversion (session 10): convert() by extension; images.py (PNG/JPEG), ooxml.py (docx text, xlsx tables, zip helpers), pptx.py (page pictures), word.py (10.5: docx via pdf2docx)
 ui/page_view.py         PageView: Layout → request only visible rows (+2 rows before/after) → LRU cache (192 MB)
 ui/render_worker.py     background render thread (opens its own copy of the document, 'page' before 'thumb')
-ui/thumbnail_panel.py   thumbnails (lazy render, max 300 loaded, multi-select, context menu, drag to reorder) / ui/outline_panel.py outline / ui/search_bar.py find bar (Ctrl+F)
+ui/thumbnail_panel.py   thumbnails (lazy render, max 300 loaded, multi-select, context menu, drag to reorder) / ui/outline_panel.py outline / ui/search_panel.py search tab of the side panel (Ctrl+F)
 ui/slideshow.py         slideshow (session 12.6): full-screen window, one fitted page at a time
+ui/start_page.py        StartPage (`MainWindow.empty`, shown with no document): up to 10 recent files (click opens; missing ones grayed out) above the open/drop hint
 ui/dialogs/             dialogs (password_dialog, note_dialog, protect_dialog: Save with Password, watermark_dialog)
 resources/fonts/        NanumGothic-Regular.ttf (note font) + OFL.txt, NotoSans-Regular.ttf (fallback) + NotoSans-OFL.txt; bundle all
 resources/yolong_pdf.ico app/window/installer icon, made by tools/make_icon.py: page + red "PDF" band + the bird's head cut out of resources/brand/yolong_icon_1024.png (below 48 px: compact layout, head on top, "PDF" band below)
@@ -102,7 +103,21 @@ tests/                  unittest
   outline are refilled on switch. A new tab's fit and view mode default to the last used settings.
 - Search: `PdfDocument.search_page()` (rotation-aware coordinates) → `SearchJob` searches on a thread with a reopened document;
   results reach the UI via signal + job_id (stale results dropped). State lives in `PageView.search_state`, highlights in paintEvent.
-  Closing the bar with Esc clears the current tab's search. Text export runs synchronously on the UI thread (wait cursor).
+  Closing the search with Esc clears the current tab's search. Text export runs synchronously on the UI thread (wait cursor).
+- Search panel (session 14, like a word processor's navigation pane): the find bar above the page became the
+  third side-panel tab, `ui/search_panel.py` `SearchPanel` (same API as the old bar: open/close_bar/step/set_view/
+  release...). Ctrl+F → `MainWindow._show_search_panel()` shows the dock on that tab (widened to `SEARCH_WIDTH`
+  280) and remembers (dock visible, tab); Esc / ✕ → `_hide_search_panel()` puts both back. The search tab is
+  never saved as `side_tab`. Every hit is listed (`MAX_LIST` 1000; F3 and the page highlights still use all
+  hits) as one rich-text row: page label, ≤18 characters before, the hit in bold, the rest of the line
+  (`snippet()`); choosing a row (click / arrow keys) sets `SearchState.index`, F3 moves the list selection.
+  `Match` carries `before/hit/after` from `PdfDocument.search_page_context()`: the word list (`extractWORDS`, C)
+  of the hit's line, with a word the hit cuts through split at evenly spaced character positions.
+  **Keep the UI responsive** (the big-document test caught all three): rawdict and `get_textbox()` loop over
+  characters in Python on the search thread and starved the UI of the interpreter lock; PyMuPDF also keeps the
+  lock during its C calls, so `SearchJob` sleeps 2 ms after every 20 ms of work (`YIELD_EVERY`; sleep(0) is
+  not enough); and the list uses uniform row heights (`MAX_LINES` 2, clipped), because every Python
+  `sizeHint()` call from Qt waits for that lock.
 - Editing (session 5): the source PDF is never modified; only `PdfDocument.pages` (immutable tuple of PageRef(src, rot)) changes.
   Rendering uses `Matrix.prerotate(rot)`; sizes swap width/height for rot 90/270; outline and search coordinates follow the list.
   **Why**: Undo is exact (deleted pages remain in the source), and the file on disk is unchanged until saving, so
@@ -290,6 +305,11 @@ tests/                  unittest
   `Matrix(-rotate)`; both fonts are subset like before. **CJK is not covered** (a CJK font adds 5–15 MB): after
   adding/editing a note, `missing_chars()` → `notify(msg.note_missing_glyphs)`; the note is still added.
 
+- Start page (session 14): `ui/start_page.py` replaces the plain hint label. It takes `Settings.recent_files`
+  (a callable) and rebuilds its rows in `showEvent` and `refresh()`; `refresh()` is also called after
+  Clear List (`MainWindow._clear_recent`) and after a failed open (a missing file leaves the list while the page
+  is visible). Rows are flat QPushButtons "name\nfolder" (folder elided in the middle, full path as tooltip).
+
 - Last position per file (session 14), **off by default** (View > Remember Last Page, `Settings.remember_page()`;
   while off nothing is read or stored, so no list of read files is kept): `Settings.position()/set_position()` keep `[path, page, zoom]` for the
   last 100 files as one JSON string (key `positions`; path compared with normcase). zoom is stored only when the
@@ -416,4 +436,4 @@ tests/                  unittest
 | 12.6 | Slideshow: View > Slideshow (F5), full screen from the current page, keys/click/wheel to move, Esc ends and returns to the last page shown | ✅ Done |
 | 12.7 | UI in 8 more languages (ja, zh_CN, zh_TW, de, fr, es, ru, mn; lazy `core/locales`), installer languages, Noto Sans fallback for note text (accented Latin, Cyrillic), warning for characters no note font has (CJK) | ✅ Done |
 | 13 | Bug fixes from real use and a code review (see "Known bugs / fixes"); renamed to "Yolong PDF Reader"; v1.0.0 released | ✅ Done |
-| 14 | Thumbnail size (Ctrl+wheel / context menu, not saved); Save with Password (AES-256, or remove a password); images → PDF (open/insert png, jpg, ... fitted to A4); night mode; option (off by default) to reopen a file at its last page (and hand-set zoom), remembered for 100 files; toolbar buttons for continuous / single / two pages (drawn icons, same actions as View menu); zoom in/out buttons show a magnifier +/- icon, fit width/page a page with ↔ / ↕; checked toolbar buttons light gray (`TOOLBAR_STYLE` in app/main_window.py); full screen reading mode (F11); slideshow, full screen and recent files (drop-down after Open) toolbar buttons; text and image watermark (color, opacity, angle, pages, live preview); open .hwp 5 documents (text and tables, no Hancom Office needed); compact window: ☰ Menu button with hidden menu bar (Alt shows it, View > Menu Bar to keep it), tab bar only for 2+ documents, status bar off by default | ✅ Done |
+| 14 | Thumbnail size (Ctrl+wheel / context menu, not saved); Save with Password (AES-256, or remove a password); images → PDF (open/insert png, jpg, ... fitted to A4); night mode; option (off by default) to reopen a file at its last page (and hand-set zoom), remembered for 100 files; toolbar buttons for continuous / single / two pages (drawn icons, same actions as View menu); zoom in/out buttons show a magnifier +/- icon, fit width/page a page with ↔ / ↕; checked toolbar buttons light gray (`TOOLBAR_STYLE` in app/main_window.py); full screen reading mode (F11); slideshow, full screen and recent files (drop-down after Open) toolbar buttons; text and image watermark (color, opacity, angle, pages, live preview); open .hwp 5 documents (text and tables, no Hancom Office needed); search in the side panel with a result list (page + context, click to go); start page lists up to 10 recent files above the open/drop hint; compact window: ☰ Menu button with hidden menu bar (Alt shows it, View > Menu Bar to keep it), tab bar only for 2+ documents, status bar off by default | ✅ Done |

@@ -215,4 +215,8 @@ STRINGS = {
     "wm.no_image": "画像ファイルを選んでください。",
     "wm.bad_image": "画像を読み込めません。",
     "filter.wm_image": "画像 (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff)",
+    "panel.search": "検索",
+    "search.page_label": "{page} ページ",
+    "search.list_limit": "一覧には最初の {n} 件だけを表示します",
+    "start.recent": "最近使ったファイル",
 }

@@ -14,12 +14,17 @@ from dataclasses import dataclass, field
 from core.i18n import tr
 
 Rect = tuple[float, float, float, float]
+YIELD_EVERY = 0.02       # seconds of searching between pauses for the UI thread
+YIELD_SLEEP = 0.002
 
 
 @dataclass(frozen=True)
 class Match:
     page: int      # from 0
     rect: Rect     # points, display coordinates (rotation applied)
+    before: str = ""   # context for the result list: text of the line before the hit,
+    hit: str = ""      # the hit as written in the document,
+    after: str = ""    # and the text after it
 
 
 def search_document(doc, text: str, cancel=None) -> list[Match] | None:
@@ -77,11 +82,16 @@ class SearchJob:
             return
         try:
             batch: list[Match] = []
-            t = time.monotonic()
+            t = rest = time.monotonic()
             for i in range(doc.page_count):
                 if self.cancelled():
                     return
-                batch.extend(Match(i, r) for r in doc.search_page(i, self._text))
+                batch.extend(Match(i, *found) for found in doc.search_page_context(i, self._text))
+                if time.monotonic() - rest >= YIELD_EVERY:
+                    # PyMuPDF keeps the interpreter lock during its C calls, and sleep(0) lets this thread take
+                    # it straight back: a real pause gives the UI thread its turn (about 10 % slower).
+                    time.sleep(YIELD_SLEEP)
+                    rest = time.monotonic()
                 if batch and time.monotonic() - t >= self._batch_sec:
                     self._on_batch(batch)
                     batch, t = [], time.monotonic()
