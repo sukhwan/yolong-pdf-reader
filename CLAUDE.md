@@ -356,6 +356,9 @@ tests/                  unittest
   viewers often ignore them). Both save paths (select() and `_build()`) take it; afterwards the document's source
   0 password is the new one, so reopen() copies (render, search) and later saves keep working.
   `PdfDocument.has_password` = the file needed a password to open.
+- Thumbnail border (session 14): `_Framed` delegate draws a gray frame around each page image (sized to the
+  image, so landscape pages fit) and a 2 px accent-blue one (#0078d7) under the mouse instead of the style's hover
+  background (mouse tracking on).
 - Thumbnail size (session 14): Ctrl+wheel on the thumbnails or their context menu (Thumbnail Size › Larger /
   Smaller / Default) steps through `THUMB_SIZES` (heights 90–330, width 110/150 of it). **Not saved**: every start
   uses the default 150 (the user's choice). `set_thumb_size()` keeps rendered icons until the visible ones are

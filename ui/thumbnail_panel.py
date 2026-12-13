@@ -9,10 +9,10 @@ from __future__ import annotations
 
 from collections import OrderedDict
 
-from PySide6.QtCore import QItemSelectionModel, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QItemSelectionModel, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QListView, QListWidget, QListWidgetItem,
-                               QMenu)
+                               QMenu, QStyle, QStyledItemDelegate, QStyleOptionViewItem)
 
 from core.formats import OPEN_EXTS
 from core.i18n import tr
@@ -20,6 +20,29 @@ from core.i18n import tr
 THUMB_W, THUMB_H = 110, 150   # default size (each start of the program)
 THUMB_SIZES = (90, 120, 150, 200, 260, 330)   # heights for Ctrl+wheel / the context menu; width = 110/150 of it
 MAX_LOADED = 300          # beyond this, older thumbnails revert to blank images
+FRAME = QColor(150, 150, 150)       # border of every thumbnail
+FRAME_HOVER = QColor(0, 120, 215)   # border under the mouse (Windows accent blue, like the drop line)
+
+
+class _Framed(QStyledItemDelegate):
+    """Draws each thumbnail with a gray border, a thicker blue one under the mouse (instead of the style's
+    hover background). The border hugs the page image, whose size depends on the page's shape."""
+
+    def paint(self, painter, option, index):
+        hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        opt = QStyleOptionViewItem(option)
+        opt.state &= ~QStyle.StateFlag.State_MouseOver
+        super().paint(painter, opt, index)
+        self.initStyleOption(opt, index)
+        widget = opt.widget
+        area = widget.style().subElementRect(QStyle.SubElement.SE_ItemViewItemDecoration, opt, widget)
+        size = opt.icon.actualSize(opt.decorationSize) if not opt.icon.isNull() else area.size()
+        r = QRect(0, 0, size.width(), size.height())
+        r.moveCenter(area.center())
+        painter.save()
+        painter.setPen(QPen(FRAME_HOVER, 2) if hover else QPen(FRAME, 1))
+        painter.drawRect(r.adjusted(-1, -1, 0, 0))
+        painter.restore()
 
 
 
@@ -48,6 +71,8 @@ class ThumbnailPanel(QListWidget):
         self.setUniformItemSizes(True)
         self.setIconSize(QSize(THUMB_W, THUMB_H))
         self.setSpacing(6)
+        self.setItemDelegate(_Framed(self))
+        self.setMouseTracking(True)         # hover state for the border
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._placeholder = QIcon(self._blank())
         self._timer = QTimer(self, singleShot=True, interval=50, timeout=self._request_visible)
