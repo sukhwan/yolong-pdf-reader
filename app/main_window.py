@@ -431,6 +431,19 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
                                                 tr("filter.open"))
         self.open_paths(paths)
 
+    def handover(self, paths) -> None:
+        """Another start of the program handed us its files (app.single_instance)."""
+        self.open_paths(paths)
+        self.bring_to_front()
+
+    def bring_to_front(self) -> None:
+        """Restore the window if minimized and bring it to the front."""
+        if self.isMinimized():
+            self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
     def open_paths(self, paths) -> int:
         """Open several files. Returns how many were opened (or were already open)."""
         return sum(1 for p in paths if self.open_path(p))
