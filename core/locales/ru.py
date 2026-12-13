@@ -219,4 +219,7 @@ STRINGS = {
     "search.page_label": "с. {page}",
     "search.list_limit": "В списке показаны только первые {n} результатов",
     "start.recent": "Недавние файлы",
+    "menu.open_in": "Открывать другие файлы &в",
+    "act.open_same_window": "&Текущем окне",
+    "act.open_new_window": "&Новом окне",
 }

@@ -28,7 +28,7 @@ The user is on Claude Pro → save tokens: **one step per session**, keep files 
 ## Folder structure
 ```
 main.py                 entry point (hands files to a running instance and exits, else shows the window first and opens files given on the command line)
-app/single_instance.py  one instance per user: per-user named pipe (stdlib multiprocessing.connection), later starts send their paths as JSON
+app/single_instance.py  hand files to running windows: one named pipe per instance (stdlib multiprocessing.connection), JSON query/open messages
 app/main_window.py      menus, toolbar, status bar, tabs (one PageView per document), open (multiple)/D&D/recent files/password
 app/chrome.py           ChromeMixin for MainWindow: ☰ menu button + hidden menu bar (Alt shows it; View > Menu Bar keeps it shown), status bar off by default (messages as a notice), full screen (F11)
 app/icons.py            drawn toolbar icons: view modes (`mode_icon`: continuous / single / two pages), zoom in/out (`zoom_icon`: magnifier +/-), fit width/page (`fit_icon`: page with ↔ / ↕), ☰ (`menu_icon`), slideshow / full screen (`slideshow_icon`, `fullscreen_icon`), recent files (`recent_icon`)
@@ -311,15 +311,21 @@ tests/                  unittest
   Clear List (`MainWindow._clear_recent`) and after a failed open (a missing file leaves the list while the page
   is visible). Rows are flat QPushButtons "name\nfolder" (folder elided in the middle, full path as tooltip).
 
-- Single instance (session 14): double-clicking a PDF (also the one already open) while the program runs no
-  longer starts a second program. `main.py` calls `single_instance.claim(files, relay.paths.emit)` before
-  QApplication: if a running instance accepts the paths, the new process exits (~0.2 s); otherwise it becomes the
-  server (pipe `\\.\pipe\YolongPDFReader-<user>`, FILE_FLAG_FIRST_PIPE_INSTANCE so only one wins a race).
-  The listening thread emits `_Relay.paths`, connected to `MainWindow.handover` (a bound method → queued to the UI
-  thread): `open_paths()` (an open file just gets its tab) + `bring_to_front()`. The sender calls
+- Single instance (session 14): a file opened from Explorer that is already open in a running window is never
+  opened again: that window switches to its tab and comes to the front. Other files go to the most recently
+  active window (default) or to a new window: View > Open Other Files In > Current Window / New Window
+  (`Settings.open_new_window()`). Every instance listens on its own pipe `\\.\pipe\YolongPDFReader-<user>-<pid>`;
+  `main.py` calls `single_instance.claim(files, new_window)` before QApplication: under a per-user named mutex
+  (files selected together in Explorer start one process each) it lists the pipes (`os.listdir(r"\\.\pipe\")`),
+  sends each a "query" (reply: which files it has open + `last_active`), then "open" to the most recent one, or
+  keeps the rest for its own window (returns (server, files) or None = exit). A start without files brings the
+  most recent window forward (same window mode). `Server` holds messages until `ready(handler)` (the window
+  exists); `_Relay` in main.py runs `MainWindow.handover(msg)` on the UI thread (queued signal + Event, 10 s
+  timeout) and returns its reply; `changeEvent` stamps `last_active`. The sender calls
   `AllowSetForegroundWindow(ASFW_ANY)` so Windows lets that window come forward. **Why stdlib, not QLocalServer**:
   QtNetwork would add a Qt module and DLLs to the bundle. **Why JSON, not pickle**: nothing received is executed.
-  Local only (no network). Different files also go to the running window, as new tabs.
+  Local only (no network). **Testing**: Explorer opens the *installed* exe, so a run.bat build is only reached by
+  starting `run.bat file.pdf` (or a new exe build).
 
 - Last position per file (session 14), **off by default** (View > Remember Last Page, `Settings.remember_page()`;
   while off nothing is read or stored, so no list of read files is kept): `Settings.position()/set_position()` keep `[path, page, zoom]` for the
@@ -450,4 +456,4 @@ tests/                  unittest
 | 12.6 | Slideshow: View > Slideshow (F5), full screen from the current page, keys/click/wheel to move, Esc ends and returns to the last page shown | ✅ Done |
 | 12.7 | UI in 8 more languages (ja, zh_CN, zh_TW, de, fr, es, ru, mn; lazy `core/locales`), installer languages, Noto Sans fallback for note text (accented Latin, Cyrillic), warning for characters no note font has (CJK) | ✅ Done |
 | 13 | Bug fixes from real use and a code review (see "Known bugs / fixes"); renamed to "Yolong PDF Reader"; v1.0.0 released | ✅ Done |
-| 14 | Thumbnail size (Ctrl+wheel / context menu, not saved); Save with Password (AES-256, or remove a password); images → PDF (open/insert png, jpg, ... fitted to A4); night mode; option (off by default) to reopen a file at its last page (and hand-set zoom), remembered for 100 files; toolbar buttons for continuous / single / two pages (drawn icons, same actions as View menu); zoom in/out buttons show a magnifier +/- icon, fit width/page a page with ↔ / ↕; checked toolbar buttons light gray (`TOOLBAR_STYLE` in app/main_window.py); full screen reading mode (F11); slideshow, full screen and recent files (drop-down after Open) toolbar buttons; text and image watermark (color, opacity, angle, pages, live preview); open .hwp 5 documents (text and tables, no Hancom Office needed); search in the side panel with a result list (page + context, click to go); single instance (a file opened from Explorer goes to the running window); start page lists up to 10 recent files above the open/drop hint; compact window: ☰ Menu button with hidden menu bar (Alt shows it, View > Menu Bar to keep it), tab bar only for 2+ documents, status bar off by default | ✅ Done |
+| 14 | Thumbnail size (Ctrl+wheel / context menu, not saved); Save with Password (AES-256, or remove a password); images → PDF (open/insert png, jpg, ... fitted to A4); night mode; option (off by default) to reopen a file at its last page (and hand-set zoom), remembered for 100 files; toolbar buttons for continuous / single / two pages (drawn icons, same actions as View menu); zoom in/out buttons show a magnifier +/- icon, fit width/page a page with ↔ / ↕; checked toolbar buttons light gray (`TOOLBAR_STYLE` in app/main_window.py); full screen reading mode (F11); slideshow, full screen and recent files (drop-down after Open) toolbar buttons; text and image watermark (color, opacity, angle, pages, live preview); open .hwp 5 documents (text and tables, no Hancom Office needed); search in the side panel with a result list (page + context, click to go); files opened from Explorer: an open file goes to its window, others to the current window or a new one (View menu); start page lists up to 10 recent files above the open/drop hint; compact window: ☰ Menu button with hidden menu bar (Alt shows it, View > Menu Bar to keep it), tab bar only for 2+ documents, status bar off by default | ✅ Done |

@@ -219,4 +219,7 @@ STRINGS = {
     "search.page_label": "{page} ページ",
     "search.list_limit": "一覧には最初の {n} 件だけを表示します",
     "start.recent": "最近使ったファイル",
+    "menu.open_in": "他のファイルを開く場所(&W)",
+    "act.open_same_window": "現在のウィンドウ(&C)",
+    "act.open_new_window": "新しいウィンドウ(&N)",
 }

@@ -219,4 +219,7 @@ STRINGS = {
     "search.page_label": "第 {page} 页",
     "search.list_limit": "列表仅显示前 {n} 个结果",
     "start.recent": "最近的文件",
+    "menu.open_in": "其他文件打开位置(&W)",
+    "act.open_same_window": "当前窗口(&C)",
+    "act.open_new_window": "新窗口(&N)",
 }

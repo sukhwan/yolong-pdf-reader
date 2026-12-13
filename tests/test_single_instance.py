@@ -1,56 +1,101 @@
-"""Single instance: a later start hands its files to the running one over a named pipe."""
+"""Single instance: a later start asks the running windows; open files are shown there, others go to the most
+recent window or (new window mode) stay with the new process."""
 import os
-import threading
-import time
 import unittest
+import itertools
 import uuid
 
-from app import single_instance
+from app import single_instance as si
+
+PIDS = itertools.count(100000)     # made-up pids: every fake window gets its own pipe name
+
+
+class FakeWindow:
+    """A running instance: a server on a pipe with a made-up pid and a handler like MainWindow.handover."""
+
+    def __init__(self, name, pid, open_files=(), active=0.0):
+        self.open = {si.key(p) for p in open_files}
+        self.active = active
+        self.log = []
+        self.server = si.Server(f"{si.PIPE_DIR}{si.prefix(name)}{pid}")
+        self.server.ready(self.handle)
+
+    def handle(self, msg):
+        self.log.append((msg["cmd"], msg["paths"]))
+        if msg["cmd"] == "query":
+            return {"open": [p for p in msg["paths"] if si.key(p) in self.open], "active": self.active}
+        self.open |= {si.key(p) for p in msg["paths"]}
+        return {"ok": True}
 
 
 class SingleInstanceTest(unittest.TestCase):
     def setUp(self):
-        self.addr = single_instance.address(f"YolongPDFTest-{uuid.uuid4().hex}")
+        self.name = f"YolongPDFTest-{uuid.uuid4().hex[:12]}"
+        self.windows = []
+        self.a, self.b = os.path.abspath("a.pdf"), os.path.abspath("b.pdf")
 
-    def test_no_instance_running(self):
-        self.assertFalse(single_instance.send(["a.pdf"], self.addr))
+    def tearDown(self):
+        for w in self.windows:
+            w.server.close()
 
-    def test_second_start_hands_over_files(self):
-        got, done = [], threading.Event()
-        server = single_instance.claim([], lambda p: (got.append(p), done.set()), self.addr)
-        self.assertTrue(server)
-        try:
-            self.assertIsNone(single_instance.claim(["x.pdf", "D:/b.pdf"], None, self.addr))   # -> exit
-            self.assertTrue(done.wait(5))
-            self.assertEqual(got, [[os.path.abspath("x.pdf"), os.path.abspath("D:/b.pdf")]])
-            done.clear()
-            self.assertTrue(single_instance.send([], self.addr))          # started without files
-            self.assertTrue(done.wait(5))
-            self.assertEqual(got[-1], [])
-        finally:
-            server.close()
+    def window(self, *args, **kw):
+        w = FakeWindow(self.name, next(PIDS), *args, **kw)
+        self.windows.append(w)
+        return w
 
-    def test_only_one_server(self):
-        server = single_instance.Server(lambda p: None, self.addr)
-        try:
-            with self.assertRaises(OSError):
-                single_instance.Server(lambda p: None, self.addr)
-        finally:
-            server.close()
+    def claim(self, files, new_window=False):
+        result = si.claim(files, new_window, self.name)
+        if result is not None and result[0] is not None:
+            self.windows.append(type("W", (), {"server": result[0]})())   # closed in tearDown
+        return result
+
+    def test_nothing_running(self):
+        server, files = self.claim(["a.pdf"])
+        self.assertIsNotNone(server)
+        self.assertEqual(files, [self.a])
+
+    def test_same_file_goes_to_its_window(self):
+        for new_window in (False, True):
+            w = self.window([self.a])
+            self.assertIsNone(self.claim([self.a], new_window))
+            self.assertEqual(w.log, [("query", [self.a])])
+            w.server.close()
+            self.windows.remove(w)
+
+    def test_other_file_same_window(self):
+        w = self.window([self.a])
+        self.assertIsNone(self.claim([self.b]))
+        self.assertEqual(w.log, [("query", [self.b]), ("open", [self.b])])
+
+    def test_other_file_new_window(self):
+        w = self.window([self.a])
+        server, files = self.claim([self.a, self.b], new_window=True)
+        self.assertEqual(files, [self.b])                 # a is shown in its window, b opens here
+        self.assertEqual(w.log, [("query", [self.a, self.b])])
+
+    def test_most_recent_window_gets_the_file(self):
+        old = self.window([self.a], active=10.0)
+        new = self.window([], active=20.0)
+        self.assertIsNone(self.claim([self.b]))
+        self.assertEqual(new.log[-1], ("open", [self.b]))
+        self.assertEqual([c for c, _ in old.log], ["query"])
+
+    def test_start_without_files(self):
+        w = self.window([self.a])
+        self.assertIsNone(self.claim([]))                 # same window: bring the window forward
+        self.assertEqual(w.log[-1], ("open", []))
+        server, files = self.claim([], new_window=True)   # new window mode: a window of its own
+        self.assertEqual(files, [])
 
     def test_bad_message_is_ignored(self):
         from multiprocessing.connection import Client
-        got, done = [], threading.Event()
-        server = single_instance.Server(lambda p: (got.append(p), done.set()), self.addr)
-        try:
-            c = Client(self.addr, family="AF_PIPE")
-            c.send_bytes(b"not json")
-            c.close()
-            self.assertTrue(single_instance.send(["ok.pdf"], self.addr))   # still listening
-            self.assertTrue(done.wait(5))
-            self.assertEqual(got, [[os.path.abspath("ok.pdf")]])
-        finally:
-            server.close()
+        w = self.window([self.a])
+        addr = si.instances(si.prefix(self.name))[0]
+        c = Client(addr, family="AF_PIPE")
+        c.send_bytes(b"not json")
+        c.close()
+        self.assertIsNone(self.claim([self.a]))           # still answering
+        self.assertEqual(w.log, [("query", [self.a])])
 
 
 if __name__ == "__main__":

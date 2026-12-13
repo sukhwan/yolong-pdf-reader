@@ -19,8 +19,9 @@ from __future__ import annotations
 
 import os
 import re
+import time
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QAction, QActionGroup, QIntValidator, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDockWidget, QFileDialog, QLabel,
                                QLineEdit, QMainWindow, QMessageBox, QProgressDialog,
@@ -295,6 +296,15 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         self.a_remember_page = self._act(tr("act.remember_page"), self.settings.set_remember_page,
                                          checkable=True)
         self.a_remember_page.setChecked(self.settings.remember_page())
+        self.last_active = time.time()
+        self.open_in_group = QActionGroup(self)
+        self.a_open_same = self._act(tr("act.open_same_window"), lambda: self.settings.set_open_new_window(False),
+                                     checkable=True)
+        self.a_open_new = self._act(tr("act.open_new_window"), lambda: self.settings.set_open_new_window(True),
+                                    checkable=True)
+        for a in (self.a_open_same, self.a_open_new):
+            self.open_in_group.addAction(a)
+        (self.a_open_new if self.settings.open_new_window() else self.a_open_same).setChecked(True)
         self._slideshow = None
         self.doc_actions = [self.a_close, self.a_save_as, self.a_save_password, self.a_save_text, self.a_print, *self.convert_actions, self.a_rot_left,
                             self.a_rot_right, self.a_move_up, self.a_move_down, self.a_insert_pdf,
@@ -339,6 +349,9 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
                   self.a_cover, None, self.a_night, None, self.a_slideshow, self.a_fullscreen, None, self.a_menubar, self.a_side, self.a_statusbar, None,
                   self.a_remember_page, None):
             m.addSeparator() if a is None else m.addAction(a)
+        om = m.addMenu(tr("menu.open_in"))
+        om.addAction(self.a_open_same)
+        om.addAction(self.a_open_new)
         lm = m.addMenu(tr("menu.language"))
         self.lang_group = QActionGroup(self)
         self.lang_actions = {}
@@ -431,10 +444,24 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
                                                 tr("filter.open"))
         self.open_paths(paths)
 
-    def handover(self, paths) -> None:
-        """Another start of the program handed us its files (app.single_instance)."""
+    def handover(self, msg: dict) -> dict:
+        """A later start of the program (app.single_instance). "query": show the given files that are open here
+        and say which; "open": open the files here. Both bring the window forward when there is something to see."""
+        paths = msg.get("paths", [])
+        if msg.get("cmd") == "query":
+            found = [p for p in paths if self.find_tab(p) >= 0]
+            if found:
+                self.tabs.setCurrentIndex(self.find_tab(found[-1]))
+                self.bring_to_front()
+            return {"open": found, "active": self.last_active}
         self.open_paths(paths)
         self.bring_to_front()
+        return {"ok": True}
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            self.last_active = time.time()     # the most recent window gets files opened from Explorer
+        super().changeEvent(event)
 
     def bring_to_front(self) -> None:
         """Restore the window if minimized and bring it to the front."""

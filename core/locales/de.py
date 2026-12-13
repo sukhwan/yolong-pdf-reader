@@ -219,4 +219,7 @@ STRINGS = {
     "search.page_label": "S. {page}",
     "search.list_limit": "Nur die ersten {n} Treffer werden aufgelistet",
     "start.recent": "Zuletzt geöffnet",
+    "menu.open_in": "Weitere Dateien öffnen &in",
+    "act.open_same_window": "&Aktuellem Fenster",
+    "act.open_new_window": "&Neuem Fenster",
 }

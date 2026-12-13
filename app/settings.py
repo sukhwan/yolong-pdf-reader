@@ -85,6 +85,13 @@ class Settings:
             return []
         return [e for e in value if isinstance(e, list) and len(e) == 3] if isinstance(value, list) else []
 
+    def open_new_window(self) -> bool:
+        """View > Open Files In: False = the running window (default), True = a new window."""
+        return self._bool("view/open_new_window", False)
+
+    def set_open_new_window(self, on: bool) -> None:
+        self._s.setValue("view/open_new_window", bool(on))
+
     def remember_page(self) -> bool:
         """View > Remember Last Page (off by default)."""
         return self._bool("view/remember_page", False)

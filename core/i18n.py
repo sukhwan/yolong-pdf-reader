@@ -244,6 +244,9 @@ KO = {
     "search.page_label": "{page}쪽",
     "search.list_limit": "목록에는 처음 {n}개만 표시합니다",
     "start.recent": "최근 파일",
+    "menu.open_in": "다른 파일 열기 위치(&W)",
+    "act.open_same_window": "현재 창(&C)",
+    "act.open_new_window": "새 창(&N)",
 }
 
 EN = {
@@ -467,6 +470,9 @@ EN = {
     "search.page_label": "p. {page}",
     "search.list_limit": "Only the first {n} results are listed",
     "start.recent": "Recent Files",
+    "menu.open_in": "Open Other Files &In",
+    "act.open_same_window": "&Current Window",
+    "act.open_new_window": "&New Window",
 }
 
 TABLES = {"ko": KO, "en": EN}   # other languages are added by table() on first use

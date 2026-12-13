@@ -219,4 +219,7 @@ STRINGS = {
     "search.page_label": "{page}-р хуудас",
     "search.list_limit": "Жагсаалтад зөвхөн эхний {n} үр дүнг харуулна",
     "start.recent": "Сүүлийн файлууд",
+    "menu.open_in": "Бусад файлыг нээх &газар",
+    "act.open_same_window": "&Одоогийн цонх",
+    "act.open_new_window": "&Шинэ цонх",
 }

@@ -219,4 +219,7 @@ STRINGS = {
     "search.page_label": "pág. {page}",
     "search.list_limit": "Solo se muestran los primeros {n} resultados",
     "start.recent": "Archivos recientes",
+    "menu.open_in": "Abrir otros archivos &en",
+    "act.open_same_window": "La ventana &actual",
+    "act.open_new_window": "Una ventana &nueva",
 }
