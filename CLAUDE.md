@@ -430,15 +430,21 @@ tests/                  unittest
 - Certificate security (session 15, step 1 = open): PDFs encrypted for recipients' certificates
   (`/Filter /Adobe.PubSec`, SubFilter adbe.pkcs7.s4/s5). **MuPDF can't open them** (FileDataError), so
   `PdfDocument._open()` checks `pubsec.is_pubsec()` (byte scan for "Adobe.PubSec": the /Encrypt dict is never
-  in an encrypted object stream) on failure or needs_pass and raises `CertificateRequired` (a DocumentError).
+  in an encrypted object stream) on failure or needs_pass (first open only: reopen() copies of password files are not scanned) and raises `CertificateRequired` (a DocumentError).
   `PdfDocument(path, key)` with a `pubsec.Key` (from `load_key(pfx, password)`, cryptography's pkcs12 →
   asn1crypto objects; **not** pyHanko's `load_pkcs12`, which logs and returns None) decrypts with pyHanko
-  (`PdfFileReader.decrypt_pubkey` + `copy_into_new_writer` → plain bytes) and opens the bytes in memory; cached in
+  and opens the bytes in memory. **Fast path** (`as_standard`, the old full decryption took 2.2 s for 400 pages on
+  the UI thread): for AES-256 (V5) files pyHanko only recovers the file key (`decrypt_pubkey`); an incremental
+  update appends a Standard R6 /Encrypt (algorithms 2.B/8/9/10) wrapping that same key under an empty password,
+  so MuPDF decrypts natively (V5 has no per-object keys; 0.3 s incl. the pyHanko import). /ID entries go through
+  `original_bytes` (pyHanko may decode one as text). Other files (AES-128/RC4 V4, AES-GCM) fall back to
+  `copy_into_new_writer` (pure Python, slow). Cached in
   `_converted` per (path, mtime, size, key). **The Key is the source's "password"** in `_sources`, so reopen()
   copies, inserted PubSec sources and `_open_retry` work unchanged; `cert_key` returns it. Saving policy
   (proposed to the user): Save / Save As **keep the certificate security** — the plain temp file is encrypted
   again with the original's authenticated security handler (`pubsec.encrypt_like`: same file key and
-  /Recipients, so every original recipient can still open it); Save with Password replaces it with a password
+  /Recipients, so every original recipient can still open it; the temp file is written unencrypted, and
+  `save(run=)` lets `MainWindow._run_busy` run this pure-Python step on a thread behind a busy dialog); Save with Password replaces it with a password
   or removes it; Extract and Convert write unencrypted files (like password files). UI: `_open_document` →
   `_open_with_certificate()`: keys already loaded in this window (`_cert_keys`) are tried first, then
   `ask_certificate(filename, pfx, error)` (ui/dialogs/cert_dialog.py; replaced in tests) until it opens; the

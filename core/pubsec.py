@@ -1,12 +1,16 @@
 """Certificate (public-key) security: PDFs encrypted for recipients' certificates (/Filter /Adobe.PubSec,
-SubFilter adbe.pkcs7.s4/s5). MuPDF cannot open them, so pyHanko decrypts the file into plain PDF bytes in
-memory, which PyMuPDF then shows; saving encrypts again with the original file's key and recipient list.
+SubFilter adbe.pkcs7.s4/s5). MuPDF cannot open them. pyHanko recovers the file key with the recipient's private
+key; for AES-256 files (V5, pyHanko's and current Acrobat's default) an incremental update then swaps the
+/Encrypt dictionary for a Standard R6 one that wraps the same file key under an empty password (as_standard),
+so MuPDF decrypts natively (fast). Other files are decrypted object by object by pyHanko (pure Python: slow
+for big files). Saving encrypts again with the original file's key and recipient list (encrypt_like).
 
 pyHanko and cryptography are imported only inside the functions here (never at startup). Qt-free.
 The private key comes from a .pfx/.p12 file and its password.
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import warnings
@@ -102,14 +106,99 @@ def decrypt(path: str, key: Key) -> bytes:
             ok = False
         if not ok:
             raise CertError(tr("cert.err_not_recipient", name=key.subject))
+        key.handler = sh
+        fast = as_standard(data, r, sh, pubkey)
+        if fast is not None:
+            return fast
         out = io.BytesIO()
         writer.copy_into_new_writer(r).write(out)
     except CertError:
         raise
     except Exception as e:
         raise CertError(tr("cert.err_decrypt", err=e)) from e
-    key.handler = sh
     return out.getvalue()
+
+
+def _filter_name(f, pubkey) -> str | None:
+    """Standard crypt filter name for one of the file's filters: StdCF for AES-256, Identity; None otherwise."""
+    if isinstance(f, pubkey.IdentityCryptFilter):
+        return "Identity"
+    if isinstance(f, pubkey.PubKeyAESCryptFilter) and getattr(f, "keylen", 0) == 32:
+        return "StdCF"
+    return None
+
+
+def as_standard(data: bytes, r, sh, pubkey) -> bytes | None:
+    """The file with an incremental update whose /Encrypt is a Standard R6 dictionary for the same file key and
+    an empty user/owner password, so MuPDF opens it natively; None if the file is not AES-256 (V5).
+
+    Why this works: with V5 every string and stream is encrypted with the file key itself (no per-object key),
+    and R6 stores the file key wrapped (/UE, /OE), so any key can be given a password. The old /Encrypt object
+    stays in the file, unreferenced. The bytes only live in memory (never written to disk)."""
+    try:
+        if sh.version != pubkey.SecurityHandlerVersion.AES256:
+            return None
+        names = [_filter_name(f, pubkey) for f in (sh.get_stream_filter(), sh.get_string_filter(),
+                                                    sh.get_embedded_file_filter())]
+        if None in names:
+            return None
+        fk = sh.get_file_encryption_key()
+        tr_ = r.trailer
+        size = int(tr_["/Size"])
+        prev = int(data[data.rindex(b"startxref"):].split()[1])
+        ref = lambda o: f"{o.idnum} {o.generation} R"
+        parts = [f"/Size {size + 1}/Root {ref(tr_.raw_get('/Root'))}"]
+        if "/Info" in tr_:
+            parts.append(f"/Info {ref(tr_.raw_get('/Info'))}")
+        if "/ID" in tr_:
+            ids = tr_.raw_get("/ID")
+            # original_bytes: pyHanko returns an ID that happens to decode as text as a TextStringObject
+            parts.append("/ID[" + "".join(f"<{bytes(i.original_bytes).hex()}>" for i in ids) + "]")
+        parts.append(f"/Encrypt {size} 0 R/Prev {prev}")
+    except Exception:
+        return None
+    body = data if data.endswith(b"\n") else data + b"\n"
+    obj = f"{size} 0 obj\n".encode() + _r6_dict(fk, bool(getattr(sh, "encrypt_metadata", True)), *names) + b"\nendobj\n"
+    tail = (f"xref\n0 1\n0000000000 65535 f \n{size} 1\n{len(body):010d} 00000 n \n"
+            f"trailer\n<<{''.join(parts)}>>\nstartxref\n{len(body) + len(obj)}\n%%EOF\n")
+    return body + obj + tail.encode()
+
+
+def _aes(key: bytes, data: bytes, iv: bytes | None = None) -> bytes:
+    """AES encryption without padding: CBC with iv, else ECB."""
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    enc = Cipher(algorithms.AES(key), modes.CBC(iv) if iv is not None else modes.ECB()).encryptor()
+    return enc.update(data) + enc.finalize()
+
+
+def _hash_r6(password: bytes, salt: bytes, udata: bytes) -> bytes:
+    """ISO 32000-2 algorithm 2.B (the R6 password hash)."""
+    k = hashlib.sha256(password + salt + udata).digest()
+    i = 0
+    while True:
+        e = _aes(k[:16], (password + k + udata) * 64, k[16:32])
+        k = (hashlib.sha256, hashlib.sha384, hashlib.sha512)[sum(e[:16]) % 3](e).digest()
+        i += 1
+        if i >= 64 and e[-1] <= i - 32:
+            return k[:32]
+
+
+def _r6_dict(fk: bytes, encrypt_metadata: bool, stmf: str, strf: str, eff: str) -> bytes:
+    """A Standard security handler dictionary (V5 R6, AES-256) wrapping file key fk with the empty password
+    (algorithms 8, 9 and 10 of ISO 32000-2). Permissions: everything (-4)."""
+    pw, iv0 = b"", bytes(16)
+    vs, ks, ovs, oks = (os.urandom(8) for _ in range(4))
+    u = _hash_r6(pw, vs, b"") + vs + ks
+    ue = _aes(_hash_r6(pw, ks, b""), fk, iv0)
+    o = _hash_r6(pw, ovs, u) + ovs + oks
+    oe = _aes(_hash_r6(pw, oks, u), fk, iv0)
+    p = -4
+    perms = _aes(fk, (p & 0xFFFFFFFF).to_bytes(4, "little") + b"\xff\xff\xff\xff"
+                 + (b"T" if encrypt_metadata else b"F") + b"adb" + os.urandom(4))
+    h = lambda b: "<" + b.hex() + ">"
+    return (f"<</Filter/Standard/V 5/R 6/Length 256/CF<</StdCF<</AuthEvent/DocOpen/CFM/AESV3/Length 32>>>>"
+            f"/StmF/{stmf}/StrF/{strf}/EFF/{eff}/O{h(o)}/U{h(u)}/OE{h(oe)}/UE{h(ue)}/Perms{h(perms)}/P {p}"
+            f"/EncryptMetadata {'true' if encrypt_metadata else 'false'}>>").encode()
 
 
 def encrypt_like(path: str, key: Key) -> None:

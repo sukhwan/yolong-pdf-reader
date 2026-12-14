@@ -101,7 +101,7 @@ class PdfDocument:
             if pubsec.is_pubsec(path):          # MuPDF can't open certificate security
                 raise CertificateRequired(tr("cert.required")) from None
             raise DocumentError(str(e)) from e
-        if doc.needs_pass and pubsec.is_pubsec(path):
+        if doc.needs_pass and password is None and pubsec.is_pubsec(path):   # first open only (no reopen scan)
             doc.close()
             raise CertificateRequired(tr("cert.required"))
         if doc.needs_pass and password is not None:
@@ -254,7 +254,7 @@ class PdfDocument:
             raise
         return tmp
 
-    def save(self, path: str | None = None, password: str | None = None) -> None:
+    def save(self, path: str | None = None, password: str | None = None, run=None) -> None:
         """Save the edits to path (default: the original file) and reopen that file.
 
         password: None keeps the file's protection as it is; "" saves without a password; any other text encrypts
@@ -265,7 +265,9 @@ class PdfDocument:
         otherwise a new PDF is built (_build) and, if the original was encrypted, encrypted with the entered password.
         Windows cannot replace an open file, so this document's handles on target are closed here, but
         reopen() copies (render worker, search) must be closed by the caller first.
-        After saving, page numbers refer to the new file, so the undo history is cleared."""
+        After saving, page numbers refer to the new file, so the undo history is cleared.
+        Certificate security is kept by encrypting the written file again with pyHanko (slow for big files):
+        run(fn) may run that step on another thread (the UI passes a busy dialog); it touches no document."""
         target = os.path.abspath(path or self.path)
         refs = self.pages
         try:
@@ -285,13 +287,16 @@ class PdfDocument:
                 kw = _encryption(self._password)
             if password is not None:
                 kw = _encryption(password)
+            elif self.cert_key:       # plain temp file (the in-memory copy has an empty-password /Encrypt)
+                kw = _encryption(None)
             try:
                 tmp = self._write_temp(out, target, **kw)
             finally:
                 out.close()
             if password is None and self.cert_key:     # keep the certificate security (same recipients)
+                key = self.cert_key
                 try:
-                    pubsec.encrypt_like(tmp, self.cert_key)
+                    (run or (lambda fn: fn()))(lambda: pubsec.encrypt_like(tmp, key))
                 except Exception:
                     _remove(tmp)
                     raise

@@ -828,6 +828,37 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
 
         return progress, step
 
+    def _run_busy(self, fn) -> None:
+        """Run fn on a worker thread behind a window-modal busy dialog (no cancel), so the window keeps painting
+        (pyHanko's re-encryption when saving a file with certificate security). fn must not touch Qt or a
+        PdfDocument. Errors are re-raised here."""
+        import threading
+        from PySide6.QtCore import QEventLoop
+        result = {}
+
+        def work():
+            try:
+                fn()
+            except BaseException as e:
+                result["error"] = e
+
+        thread = threading.Thread(target=work, name="busy", daemon=True)
+        thread.start()
+        thread.join(0.3)                      # short jobs finish without a dialog
+        if thread.is_alive():
+            dlg = QProgressDialog(tr("status.saving"), "", 0, 0, self)
+            dlg.setWindowTitle(APP_NAME)
+            dlg.setCancelButton(None)
+            dlg.setWindowModality(Qt.WindowModality.WindowModal)
+            dlg.setMinimumDuration(0)
+            dlg.show()
+            while thread.is_alive():
+                QApplication.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 50)
+                thread.join(0.03)
+            dlg.close()
+        if "error" in result:
+            raise result["error"]
+
     @staticmethod
     def _run_threaded(job, progress) -> list[str]:
         """Run a thread-safe export Job (pdf2docx) on a worker thread while the UI keeps painting.
@@ -1005,7 +1036,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
             self.search_panel.wait_cancelled()
         self.worker.release(30)
         try:
-            doc.save(target, password)
+            doc.save(target, password, run=self._run_busy)
             ok = True
         except DocumentError as e:
             ok = False

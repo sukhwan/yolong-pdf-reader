@@ -114,6 +114,32 @@ class PubSecTest(unittest.TestCase):
             finally:
                 doc.close()
 
+    def test_fast_path(self):
+        """AES-256 files get a Standard R6 /Encrypt (MuPDF decrypts natively); AES-128 ones are rewritten plain."""
+        data = pubsec.decrypt(self.ids.locked, self.ids.key("alice"))
+        with open(self.ids.locked, "rb") as f:
+            self.assertTrue(data.startswith(f.read()))      # an incremental update only
+        self.assertIn(b"/Filter/Standard/V 5/R 6", data[-1500:])
+        with pymupdf.open("pdf", data) as d:
+            self.assertFalse(d.needs_pass)
+            self.assertIn("page 1 marker", d[0].get_text())
+        path = self.out("aes128.pdf")
+        encrypt_for(self.ids.plain, path, [self.ids.alice_cer], aes256=False)
+        data = pubsec.decrypt(path, self.ids.key("alice"))
+        self.assertNotIn(b"/Encrypt", data[-300:])
+        with pymupdf.open("pdf", data) as d:
+            self.assertFalse(d.is_encrypted)
+
+    def test_save_runs_encryption_through_run(self):
+        calls = []
+        doc = PdfDocument(self.ids.locked, self.ids.key("alice"))
+        try:
+            doc.save(self.out("run.pdf"), run=lambda fn: (calls.append(1), fn()))
+        finally:
+            doc.close()
+        self.assertEqual(calls, [1])
+        self.assertTrue(pubsec.is_pubsec(self.out("run.pdf")))
+
     def test_errors(self):
         with self.assertRaises(CertificateRequired) as cm:
             PdfDocument(self.ids.locked, self.ids.key("carol"))
