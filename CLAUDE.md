@@ -319,7 +319,10 @@ tests/                  unittest
 - Start page (session 14): `ui/start_page.py` replaces the plain hint label. It takes `Settings.recent_files`
   (a callable) and rebuilds its rows in `showEvent` and `refresh()`; `refresh()` is also called after
   Clear List (`MainWindow._clear_recent`) and after a failed open (a missing file leaves the list while the page
-  is visible). Rows are flat QPushButtons "name\nfolder" (folder elided in the middle, full path as tooltip).
+  is visible). Rows are flat buttons (`RecentRow`, painted: a push button's text has one font) with the name in
+  bold white above the folder in a 1 pt smaller gray (elided in the middle; full path as tooltip; missing files
+  both grayed). The rows widget is rebuilt on every refresh and gets an explicit minimum height (the scroll area
+  otherwise squeezed rows rebuilt in showEvent).
   Session 15: `MAX_RECENT` 20 (the File menu keeps the first `MENU_RECENT` 10, access keys &1..&0); the rows sit in
   a QScrollArea whose maximum height is the rows' height, so it takes only what it needs and scrolls (thin dark
   scroll bar, as needed) when the window is lower; a "Clear List" button right of the title emits

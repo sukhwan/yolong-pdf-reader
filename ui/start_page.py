@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QPainter
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout,
                                QWidget)
 
@@ -24,10 +25,10 @@ STYLE = """
 StartPage { background: #525659; }
 QLabel { color: #dcdcdc; }
 QLabel#title { font-size: 11pt; font-weight: bold; color: #f0f0f0; padding: 0 0 4px 10px; }
-QPushButton#recent { text-align: left; color: #f0f0f0; background: transparent; border: none;
-                     border-radius: 4px; padding: 6px 10px; }
+QPushButton#recent { background: transparent; border: none; border-radius: 4px; }
 QPushButton#recent:hover { background: #63676a; }
 QPushButton#recent:pressed { background: #6e7275; }
+
 QPushButton#clear { color: #c8c8c8; background: transparent; border: none; border-radius: 4px;
                     padding: 2px 8px; margin-bottom: 4px; }
 QPushButton#clear:hover { color: #ffffff; background: #63676a; }
@@ -38,6 +39,59 @@ QScrollBar::handle:vertical:hover { background: #9a9ea1; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }
 """ % SCROLL_W
+
+NAME_COLOR, FOLDER_COLOR, MISSING_COLOR = QColor("#ffffff"), QColor("#b4b8bb"), QColor("#8c8f92")
+PAD_X, PAD_Y, LINE_GAP = 10, 6, 1
+
+
+class RecentRow(QPushButton):
+    """One recent file: the name in bold above its folder in a smaller gray font (missing file: both grayed).
+
+    Painted here, because a push button's text has one font; the style sheet still draws the hover background.
+    """
+
+    def __init__(self, path: str, parent=None):
+        super().__init__(parent)
+        self.path = path
+        self.folder, self.name = os.path.split(path)
+        self.setObjectName("recent")
+        self.setToolTip(path)
+        self.setAccessibleName(f"{self.name} {self.folder}")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setEnabled(os.path.exists(path))
+
+    def _fonts(self):
+        name = self.font()
+        name.setBold(True)
+        folder = self.font()
+        folder.setPointSizeF(max(folder.pointSizeF() - 1, 6))
+        return name, folder
+
+    def sizeHint(self) -> QSize:
+        name, folder = self._fonts()
+        h = QFontMetrics(name).height() + LINE_GAP + QFontMetrics(folder).height()
+        return QSize(ROW_WIDTH, h + 2 * PAD_Y)
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)               # hover/pressed background from the style sheet
+        p = QPainter(self)
+        name_font, folder_font = self._fonts()
+        w = self.width() - 2 * PAD_X
+        y = PAD_Y
+        for text, font, color, mode in (
+                (self.name, name_font, NAME_COLOR, Qt.TextElideMode.ElideRight),
+                (self.folder, folder_font, FOLDER_COLOR, Qt.TextElideMode.ElideMiddle)):
+            p.setFont(font)
+            p.setPen(color if self.isEnabled() else MISSING_COLOR)
+            fm = p.fontMetrics()
+            p.drawText(PAD_X, y + fm.ascent(), fm.elidedText(text, mode, w))
+            y += fm.height() + LINE_GAP
+        p.end()
 
 
 class StartPage(QWidget):
@@ -77,12 +131,6 @@ class StartPage(QWidget):
         # the column is SCROLL_W wider than the rows, so the rows keep room for their text when it shows
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        rows = QWidget()
-        rows.setObjectName("rows")
-        self._rows = QVBoxLayout(rows)
-        self._rows.setContentsMargins(0, 0, 0, 0)
-        self._rows.setSpacing(0)
-        self.scroll.setWidget(rows)
         col.addWidget(self.scroll, 1)
         outer.addWidget(self.column, 100, Qt.AlignmentFlag.AlignHCenter)   # takes the height it needs first
         outer.addSpacing(28)
@@ -95,33 +143,28 @@ class StartPage(QWidget):
 
     def refresh(self) -> None:
         """Rebuild the list from the settings (called whenever the page is shown or the list changes)."""
-        while self._rows.count():
-            w = self._rows.takeAt(0).widget()
-            if w is not None:
-                w.deleteLater()
+        # a new rows widget each time (setWidget deletes the old one): refilling the old one in place left the
+        # scroll area at the old content height, squeezing the new rows together without a scroll bar
+        rows = QWidget()
+        rows.setObjectName("rows")
+        self._rows = QVBoxLayout(rows)
+        self._rows.setContentsMargins(0, 0, 0, 0)
+        self._rows.setSpacing(0)
+        self.scroll.setWidget(rows)       # first: the rows then get the page's style sheet when measured
         self.buttons = []
         files = list(self._recent_files())[:MAX_ROWS]
         self.column.setVisible(bool(files))
         if not files:
             return
-        width = self.fontMetrics()
         for path in files:
-            folder, name = os.path.split(path)
-            folder = width.elidedText(folder, Qt.TextElideMode.ElideMiddle, ROW_WIDTH - 30)
-            b = QPushButton(f"{name}\n{folder}", self._rows.parentWidget())
-            b.setObjectName("recent")
-            b.setToolTip(path)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            if not os.path.exists(path):
-                b.setEnabled(False)
-                b.setStyleSheet("color: #9a9a9a;")
+            b = RecentRow(path, self._rows.parentWidget())
             b.clicked.connect(lambda _=False, p=path: self.openRequested.emit(p))
             self._rows.addWidget(b)
             self.buttons.append(b)
         # the list is as tall as its rows, or less (then it scrolls) when the window is lower
         rows_h = sum(b.sizeHint().height() for b in self.buttons)
+        # explicit: rebuilt in showEvent, the scroll area otherwise kept the viewport height and squeezed the rows
+        self._rows.parentWidget().setMinimumHeight(rows_h)
         self.scroll.setMaximumHeight(rows_h)
         self.column.setMaximumHeight(rows_h + self._head.sizeHint().height())
 

@@ -93,7 +93,8 @@ class TabsTest(unittest.TestCase):
         self.assertIs(w.stack.currentWidget(), page)
         self.assertEqual([b.toolTip() for b in page.buttons], [missing] + self.pdfs[::-1])
         self.assertFalse(page.buttons[0].isEnabled())         # a file that no longer exists is grayed out
-        self.assertTrue(page.buttons[1].text().startswith("c.pdf\n"))
+        self.assertEqual(page.buttons[1].name, "c.pdf")
+        self.assertEqual(page.buttons[1].folder, os.path.dirname(self.pdfs[2]))
         page.buttons[2].click()                               # b.pdf
         self.assertEqual(os.path.basename(w.view.document().path), "b.pdf")
         w.close_tab(0)
