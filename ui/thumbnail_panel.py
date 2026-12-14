@@ -22,16 +22,24 @@ THUMB_SIZES = (90, 120, 150, 200, 260, 330)   # heights for Ctrl+wheel / the con
 MAX_LOADED = 300          # beyond this, older thumbnails revert to blank images
 FRAME = QColor(150, 150, 150)       # border of every thumbnail
 FRAME_HOVER = QColor(0, 120, 215)   # border under the mouse (Windows accent blue, like the drop line)
+SELECTED_BG = QColor(204, 228, 247)  # cell background of a selected thumbnail (light accent blue)
+SELECTED_PEN = 4                     # border width of a selected thumbnail (hover: 2, others: 1)
 
 
 class _Framed(QStyledItemDelegate):
     """Draws each thumbnail with a gray border, a thicker blue one under the mouse (instead of the style's
-    hover background). The border hugs the page image, whose size depends on the page's shape."""
+    hover background) and, when selected, a thick blue border on a light blue cell (the style's own selection
+    color is a faint gray once the list loses focus, so several selected pages were hard to see). The border
+    hugs the page image, whose size depends on the page's shape. The page itself is never covered."""
 
     def paint(self, painter, option, index):
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        if selected:
+            painter.fillRect(option.rect.adjusted(2, 1, -2, -1), SELECTED_BG)
         opt = QStyleOptionViewItem(option)
-        opt.state &= ~QStyle.StateFlag.State_MouseOver
+        opt.state &= ~(QStyle.StateFlag.State_MouseOver | QStyle.StateFlag.State_Selected
+                       | QStyle.StateFlag.State_HasFocus)
         super().paint(painter, opt, index)
         self.initStyleOption(opt, index)
         widget = opt.widget
@@ -40,8 +48,15 @@ class _Framed(QStyledItemDelegate):
         r = QRect(0, 0, size.width(), size.height())
         r.moveCenter(area.center())
         painter.save()
-        painter.setPen(QPen(FRAME_HOVER, 2) if hover else QPen(FRAME, 1))
-        painter.drawRect(r.adjusted(-1, -1, 0, 0))
+        if selected:
+            w = SELECTED_PEN
+            pen = QPen(FRAME_HOVER, w)
+            pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
+            painter.setPen(pen)
+            painter.drawRect(r.adjusted(-w // 2, -w // 2, w // 2, w // 2))   # outside the page image
+        else:
+            painter.setPen(QPen(FRAME_HOVER, 2) if hover else QPen(FRAME, 1))
+            painter.drawRect(r.adjusted(-1, -1, 0, 0))
         painter.restore()
 
 

@@ -379,7 +379,8 @@ tests/                  unittest
   `PdfDocument.has_password` = the file needed a password to open.
 - Thumbnail border (session 14): `_Framed` delegate draws a gray frame around each page image (sized to the
   image, so landscape pages fit) and a 2 px accent-blue one (#0078d7) under the mouse instead of the style's hover
-  background (mouse tracking on).
+  background (mouse tracking on). Selected thumbnails get a 4 px blue border outside the image on a light blue
+  cell (`SELECTED_BG`) instead of the style's selection color, which turned a faint gray once the list lost focus.
 - Thumbnail size (session 14): Ctrl+wheel on the thumbnails or their context menu (Thumbnail Size › Larger /
   Smaller / Default) steps through `THUMB_SIZES` (heights 90–330, width 110/150 of it). **Not saved**: every start
   uses the default 150 (the user's choice). `set_thumb_size()` keeps rendered icons until the visible ones are
