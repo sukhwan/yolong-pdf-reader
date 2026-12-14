@@ -37,8 +37,141 @@ class Key:
 
     @property
     def subject(self) -> str:
-        name = self.cert.subject.native
-        return name.get("common_name") or self.cert.subject.human_friendly
+        return cert_name(self.cert)
+
+
+def cert_name(cert) -> str:
+    """The certificate's common name, else its whole subject."""
+    return cert.subject.native.get("common_name") or cert.subject.human_friendly
+
+
+def cert_expiry(cert):
+    """The certificate's not-after time (aware datetime)."""
+    return cert["tbs_certificate"]["validity"]["not_after"].native
+
+
+def load_cert(path: str):
+    """A recipient's public certificate from a .cer/.crt/.der (DER) or .pem file (the first certificate in it).
+    Raises CertError if it can't be read or can't be used for encryption."""
+    from asn1crypto import pem, x509
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError as e:
+        raise CertError(tr("cert.err_read", err=e)) from None
+    try:
+        if pem.detect(data):
+            der = next(d for kind, _, d in pem.unarmor(data, multiple=True) if kind == "CERTIFICATE")
+        else:
+            der = data
+        cert = x509.Certificate.load(der)
+        cert.native  # parse everything now, so a damaged file fails here
+    except Exception:
+        raise CertError(tr("cert.err_cert", name=os.path.basename(path))) from None
+    check_cert(cert)
+    return cert
+
+
+def check_cert(cert) -> None:
+    """Refuse certificates whose key usage excludes encryption (signing-only certificates, as many personal
+    certificates come in pairs) or whose key type pyHanko can't encrypt for."""
+    algo = cert.public_key.algorithm
+    if algo not in ("rsa", "ec"):
+        raise CertError(tr("cert.err_cert_type", name=cert_name(cert)))
+    usage = cert.key_usage_value
+    if usage is not None:
+        need = "key_encipherment" if algo == "rsa" else "key_agreement"
+        if need not in usage.native:
+            raise CertError(tr("cert.err_cert_usage", name=cert_name(cert)))
+
+
+def create_identity(pfx_path: str, cer_path: str, name: str, password: str, email: str = "",
+                    years: int = 5) -> None:
+    """Make a self-signed certificate for certificate security (step 4): RSA 3072, valid for years, usable for
+    encryption and signing (KeyUsage digitalSignature, nonRepudiation, keyEncipherment, dataEncipherment, like
+    an Acrobat digital ID). Writes the private key + certificate as a .pfx protected by password (AES-256) and
+    the public certificate as a .cer (DER) to give to others. Raises CertError if a file can't be written."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.hazmat.primitives.serialization import pkcs12
+    from cryptography.x509.oid import NameOID
+    import datetime
+    if not name.strip() or not password:
+        raise CertError(tr("ident.err_missing"))
+    key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+    attrs = [x509.NameAttribute(NameOID.COMMON_NAME, name.strip())]
+    if email.strip():
+        attrs.append(x509.NameAttribute(NameOID.EMAIL_ADDRESS, email.strip()))
+    subject = x509.Name(attrs)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
+               .serial_number(x509.random_serial_number())
+               .not_valid_before(now - datetime.timedelta(minutes=5))
+               .not_valid_after(now + datetime.timedelta(days=365 * max(1, years)))
+               .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+               .add_extension(x509.KeyUsage(digital_signature=True, content_commitment=True, key_encipherment=True,
+                                            data_encipherment=True, key_agreement=False, key_cert_sign=False,
+                                            crl_sign=False, encipher_only=False, decipher_only=False),
+                              critical=True)
+               .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False))
+    if email.strip():
+        builder = builder.add_extension(x509.SubjectAlternativeName([x509.RFC822Name(email.strip())]),
+                                        critical=False)
+    cert = builder.sign(key, hashes.SHA256())
+    pfx = pkcs12.serialize_key_and_certificates(name.strip().encode("utf-8"), key, cert, None,
+                                                serialization.BestAvailableEncryption(password.encode("utf-8")))
+    try:
+        for path, data in ((pfx_path, pfx), (cer_path, cert.public_bytes(serialization.Encoding.DER))):
+            tmp = path + ".tmp"
+            with open(tmp, "wb") as f:
+                f.write(data)
+            os.replace(tmp, path)
+    except OSError as e:
+        raise CertError(tr("cert.err_write", err=e)) from None
+
+
+def _perms(pk, printing: bool, copying: bool, editing: bool):
+    """pyHanko permission flags for the other recipients."""
+    P = pk.PubKeyPermissions
+    flags = P.ALLOW_ASSISTIVE_TECHNOLOGY | P.TOLERATE_MISSING_PDF_MAC
+    if printing:
+        flags |= P.ALLOW_PRINTING | P.ALLOW_HIGH_QUALITY_PRINTING
+    if copying:
+        flags |= P.ALLOW_CONTENT_EXTRACTION
+    if editing:
+        flags |= P.ALLOW_MODIFICATION_GENERIC | P.ALLOW_ANNOTS_FORM_FILLING | P.ALLOW_FORM_FILLING | P.ALLOW_REASSEMBLY
+    return flags
+
+
+def encrypt_for(path: str, certs: list, own=None, printing: bool = True, copying: bool = True,
+                editing: bool = True) -> None:
+    """Encrypt the plain PDF file path in place with AES-256 for recipients' certificates (asn1crypto).
+    certs get the chosen permissions; own (the author's certificate, optional) every permission. Without a PDF
+    MAC (ISO 32004), which older readers such as many Acrobat versions don't know."""
+    reader, writer, pk = _pyhanko()
+    own_der = own.dump() if own is not None else None
+    others = [c for c in {c.dump(): c for c in certs}.values() if c.dump() != own_der]   # no duplicates
+    groups = [(c, _perms(pk, printing, copying, editing)) for c in ([others] if others else [])]
+    if own is not None:
+        P = pk.PubKeyPermissions
+        groups.append(([own], P.allow_everything() | P.TOLERATE_MISSING_PDF_MAC))
+    if not groups:
+        raise CertError(tr("cert.err_no_recipients"))
+    sh = pk.PubKeySecurityHandler.build_from_certs(groups[0][0], keylen_bytes=32, perms=groups[0][1],
+                                                   pdf_mac=False)
+    for group, flags in groups[1:]:
+        sh.add_recipients(group, perms=flags)
+    with open(path, "rb") as f:
+        data = f.read()
+    w = writer.copy_into_new_writer(reader.PdfFileReader(io.BytesIO(data)))
+    w._assign_security_handler(sh)
+    out = io.BytesIO()
+    w.write(out)
+    tmp = path + ".enc"
+    with open(tmp, "wb") as f:
+        f.write(out.getvalue())
+    os.replace(tmp, path)
 
 
 def is_pubsec(path: str) -> bool:

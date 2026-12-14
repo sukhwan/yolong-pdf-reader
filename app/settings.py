@@ -222,6 +222,18 @@ class Settings:
     def set_cert_path(self, path: str) -> None:
         self._s.setValue("cert/pfx", path)
 
+    def recipients(self) -> dict:
+        """Last File > Encrypt with Certificates choices (certificate paths, permissions; never a password)."""
+        try:
+            d = json.loads(str(self._s.value("cert/recipients", "") or "{}"))
+        except ValueError:
+            return {}
+        return d if isinstance(d, dict) else {}
+
+    def set_recipients(self, spec: dict) -> None:
+        spec = {k: v for k, v in spec.items() if k != "own_pw"}
+        self._s.setValue("cert/recipients", json.dumps(spec, ensure_ascii=False))
+
     # --- Language ("" = follow the system locale) ---
     def language(self) -> str:
         return str(self._s.value("language", ""))

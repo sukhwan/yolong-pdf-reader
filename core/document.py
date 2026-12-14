@@ -384,6 +384,30 @@ class PdfDocument:
         except Exception as e:
             raise DocumentError(str(e)) from e
 
+    def export_encrypted(self, path: str, certs: list, own=None, run=None, **perms) -> None:
+        """Save every page (edits applied) as a new PDF encrypted with AES-256 for recipients' certificates
+        (pubsec.encrypt_for: certs with the permissions perms, own with all). The document is unchanged (its
+        tab keeps showing this file), like export_pages; open files can't be the target. run(fn) may run the
+        pure-Python encryption on another thread (it touches no document)."""
+        target = os.path.abspath(path)
+        if os.path.normcase(target) in {os.path.normcase(p) for p, _ in self._sources}:
+            raise DocumentError(tr("err.export_open_file"))
+        tmp = None
+        try:
+            out = self.build()
+            try:
+                tmp = self._write_temp(out, target, **_encryption(None))
+            finally:
+                out.close()
+            (run or (lambda fn: fn()))(lambda: pubsec.encrypt_for(tmp, certs, own, **perms))
+            os.replace(tmp, target)
+        except Exception as e:
+            if tmp:
+                _remove(tmp)
+            if isinstance(e, DocumentError):
+                raise
+            raise DocumentError(str(e)) from e
+
     def build(self, pages=None) -> "pymupdf.Document":
         """A new in-memory PDF of pages (0-based, document order; default all) with every edit applied
         (rotation, blank pages, highlights, notes as content). The caller closes it. Used by export and conversion."""

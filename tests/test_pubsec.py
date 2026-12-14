@@ -21,8 +21,8 @@ from tests.test_editing import make_pdf
 PFX_PASSWORD = "test"
 
 
-def make_identity(name: str, password: str = PFX_PASSWORD):
-    """A self-signed RSA test certificate: (DER certificate, .pfx bytes)."""
+def make_identity(name: str, password: str = PFX_PASSWORD, encipher: bool = True):
+    """A self-signed RSA test certificate: (DER certificate, .pfx bytes). encipher False = signing only."""
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
@@ -34,7 +34,7 @@ def make_identity(name: str, password: str = PFX_PASSWORD):
     cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
             .serial_number(x509.random_serial_number()).not_valid_before(now)
             .not_valid_after(now + datetime.timedelta(days=3650))
-            .add_extension(x509.KeyUsage(True, False, True, False, False, False, False, False, False), critical=True)
+            .add_extension(x509.KeyUsage(True, False, encipher, False, False, False, False, False, False), critical=True)
             .sign(key, hashes.SHA256()))
     pfx = pkcs12.serialize_key_and_certificates(name.encode(), key, cert, None,
                                                 serialization.BestAvailableEncryption(password.encode()))
@@ -212,6 +212,100 @@ class PubSecTest(unittest.TestCase):
         finally:
             plain.close()
 
+    def perms_of(self, path, name):
+        """pyHanko's permission flags for recipient name of the file path."""
+        reader, _, pk = pubsec._pyhanko()
+        key = self.ids.key(name)
+        with open(path, "rb") as f:
+            r = reader.PdfFileReader(io.BytesIO(f.read()))
+        res = r.decrypt_pubkey(pk.SimpleEnvelopeKeyDecrypter(cert=key.cert, private_key=key.private_key))
+        return res.permission_flags
+
+    def write_cert(self, name, der, pem=False):
+        path = self.out(name)
+        with open(path, "wb") as f:
+            if pem:
+                import base64
+                b64 = base64.encodebytes(der).decode()
+                f.write(f"-----BEGIN CERTIFICATE-----\n{b64}-----END CERTIFICATE-----\n".encode())
+            else:
+                f.write(der)
+        return path
+
+    def test_load_cert(self):
+        der = pubsec.load_cert(self.write_cert("bob.cer", self.ids.bob_cer))
+        pem = pubsec.load_cert(self.write_cert("bob.pem", self.ids.bob_cer, pem=True))
+        self.assertEqual(der.dump(), pem.dump())
+        self.assertEqual(pubsec.cert_name(der), "Bob")
+        self.assertGreater(pubsec.cert_expiry(der).year, 2026)
+        signing, _ = make_identity("Signer", encipher=False)
+        with self.assertRaises(pubsec.CertError):
+            pubsec.load_cert(self.write_cert("signer.cer", signing))
+        with self.assertRaises(pubsec.CertError):
+            pubsec.load_cert(self.ids.plain)            # not a certificate
+
+    def test_export_encrypted(self):
+        """Step 3: Bob may print but not copy or edit; Alice (own certificate) may do everything; Carol can't open."""
+        from asn1crypto import x509
+        path = self.out("for_bob.pdf")
+        doc = PdfDocument(self.ids.plain)
+        try:
+            doc.rotate([0], 90)                       # edits are included
+            ran = []
+            doc.export_encrypted(path, [x509.Certificate.load(self.ids.bob_cer)],
+                                 own=self.ids.key("alice").cert, run=lambda fn: (ran.append(1), fn()),
+                                 printing=True, copying=False, editing=False)
+            self.assertEqual(ran, [1])
+            self.assertTrue(doc.modified)             # the document itself is unchanged
+            with self.assertRaises(DocumentError):
+                doc.export_encrypted(self.ids.plain, [x509.Certificate.load(self.ids.bob_cer)])
+        finally:
+            doc.close()
+        self.assertTrue(pubsec.is_pubsec(path))
+        for name in ("alice", "bob"):
+            d = PdfDocument(path, self.ids.key(name))
+            try:
+                self.assertEqual(d.page_count, 3)
+                self.assertEqual(d.page_size(0)[0] > d.page_size(0)[1], True)   # rotated page kept
+                self.assertIn("page 2 marker", d.page_text(1))
+            finally:
+                d.close()
+        with self.assertRaises(CertificateRequired):
+            PdfDocument(path, self.ids.key("carol"))
+        P = pubsec._pyhanko()[2].PubKeyPermissions
+        bob = self.perms_of(path, "bob")
+        self.assertIn(P.ALLOW_PRINTING, bob)
+        self.assertNotIn(P.ALLOW_CONTENT_EXTRACTION, bob)
+        self.assertNotIn(P.ALLOW_MODIFICATION_GENERIC, bob)
+        alice = self.perms_of(path, "alice")
+        self.assertIn(P.ALLOW_CONTENT_EXTRACTION, alice)
+        self.assertIn(P.ALLOW_ENCRYPTION_CHANGE, alice)
+
+    def test_create_identity(self):
+        """Step 4: a new certificate encrypts and decrypts; the .cer is public only."""
+        pfx, cer = self.out("민수.pfx"), self.out("민수.cer")
+        pubsec.create_identity(pfx, cer, "김민수", "secret1", "minsu@example.com", years=2)
+        key = pubsec.load_key(pfx, "secret1")
+        self.assertEqual(key.subject, "김민수")
+        cert = pubsec.load_cert(cer)              # usable as a recipient (key usage allows encryption)
+        self.assertEqual(cert.dump(), key.cert.dump())
+        self.assertEqual(pubsec.cert_expiry(cert).year - datetime.date.today().year, 2)
+        with self.assertRaises(pubsec.CertError):
+            pubsec.load_key(pfx, "wrong")
+        path = self.out("for_minsu.pdf")
+        doc = PdfDocument(self.ids.plain)
+        try:
+            doc.export_encrypted(path, [cert])
+        finally:
+            doc.close()
+        d = PdfDocument(path, key)
+        try:
+            self.assertIn("page 1 marker", d.page_text(0))
+        finally:
+            d.close()
+        with self.assertRaises(pubsec.CertError):
+            pubsec.create_identity(self.out("x.pfx"), self.out("x.cer"), " ", "secret1")
+
     def test_errors(self):
         with self.assertRaises(CertificateRequired) as cm:
             PdfDocument(self.ids.locked, self.ids.key("carol"))
@@ -333,6 +427,85 @@ class AttachmentWindowTest(unittest.TestCase):
                 win.close()
 
 
+class EncryptWindowTest(unittest.TestCase):
+    """Step 3 in the window: File > Encrypt with Certificates."""
+
+    def test_encrypt_with_certificates(self):
+        from PySide6.QtWidgets import QApplication
+        from app.main_window import MainWindow
+        from app.settings import Settings
+        QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as folder:
+            ids = Ids(folder)
+            bob_cer = os.path.join(folder, "bob.cer")
+            with open(bob_cer, "wb") as f:
+                f.write(ids.bob_cer)
+            signer = os.path.join(folder, "signer.cer")
+            with open(signer, "wb") as f:
+                f.write(make_identity("Signer", encipher=False)[0])
+            settings = Settings(os.path.join(folder, "s.ini"))
+            win = MainWindow(settings)
+            answers = [
+                {"recipients": [signer], "own": False, "own_path": "", "own_pw": "",
+                 "print": True, "copy": False, "edit": False},
+                {"recipients": [bob_cer], "own": True, "own_path": ids.pfx("alice"), "own_pw": "wrong",
+                 "print": True, "copy": False, "edit": False},
+                {"recipients": [bob_cer], "own": True, "own_path": ids.pfx("alice"), "own_pw": PFX_PASSWORD,
+                 "print": True, "copy": False, "edit": False},
+            ]
+            errors = []
+
+            def ask(spec, error):
+                errors.append(error)
+                return answers.pop(0)
+            win.ask_recipients = ask
+            out = os.path.join(folder, "for_bob.pdf")
+            try:
+                self.assertTrue(win.open_path(ids.plain))
+                self.assertTrue(win.encrypt_with_certificates(out))
+                self.assertEqual(errors[0], "")
+                self.assertIn("Signer", errors[1])                # signing-only certificate refused
+                self.assertEqual(errors[2], tr("cert.err_password"))
+                self.assertEqual(win.view.document().path, ids.plain)   # the tab stays on the original
+                saved = settings.recipients()
+                self.assertEqual(saved["recipients"], [bob_cer])
+                self.assertNotIn("own_pw", saved)                 # never the password
+                # Alice's key is now loaded: opening the result asks nothing
+                win.ask_certificate = lambda *a, **k: self.fail("asked for a certificate")
+                self.assertTrue(win.open_path(out))
+                self.assertEqual(win.view.document().page_count, 3)
+            finally:
+                for v in win.views():
+                    v.document().history.clear()
+                win.close()
+
+
+class CreateWindowTest(unittest.TestCase):
+    def test_create_certificate(self):
+        from PySide6.QtWidgets import QApplication
+        from app.main_window import MainWindow
+        from app.settings import Settings
+        QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as folder:
+            settings = Settings(os.path.join(folder, "s.ini"))
+            win = MainWindow(settings)
+            notes = []
+            win.ask_identity = lambda: {"name": "Dana", "email": "", "password": "secret1", "years": 5}
+            win.ask_identity_path = lambda name: os.path.join(folder, name)     # ".pfx" added
+            win.notify = notes.append
+            try:
+                pfx = win.create_certificate()
+                self.assertEqual(pfx, os.path.join(folder, "Dana.pfx"))
+                self.assertTrue(os.path.exists(os.path.join(folder, "Dana.cer")))
+                self.assertEqual(settings.cert_path(), pfx)
+                self.assertEqual([k.subject for k in win._cert_keys], ["Dana"])   # usable without a password
+                self.assertEqual(len(notes), 1)
+                win.confirm_overwrite = lambda paths: False                       # .cer exists: keep it
+                self.assertIsNone(win.create_certificate())
+            finally:
+                win.close()
+
+
 def write_samples(folder: str) -> None:
     """Sample files for a manual check in the app or in Adobe Acrobat (password of every .pfx: "test")."""
     os.makedirs(folder, exist_ok=True)
@@ -341,6 +514,8 @@ def write_samples(folder: str) -> None:
         with open(os.path.join(folder, name + ".cer"), "wb") as f:
             f.write(getattr(ids, name + "_cer"))
     with_attachment(ids.plain, os.path.join(folder, "attachment_locked.pdf"), [ids.alice_cer], eff_only=True)
+    with open(os.path.join(folder, "signer.cer"), "wb") as f:       # signing only: refused as a recipient
+        f.write(make_identity("Signer", encipher=False)[0])
     print("Written to", folder, "- locked.pdf opens with alice.pfx or bob.pfx, not carol.pfx;",
           "attachment_locked.pdf opens freely, its attachment needs alice.pfx")
 

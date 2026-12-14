@@ -230,6 +230,8 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         self.a_save_as = self._act(tr("act.save_as"), lambda: self.save_as(),
                                    "Ctrl+Shift+S")
         self.a_save_password = self._act(tr("act.save_password"), lambda: self.save_with_password())
+        self.a_encrypt_cert = self._act(tr("act.encrypt_cert"), lambda: self.encrypt_with_certificates())
+        self.a_create_cert = self._act(tr("act.create_cert"), lambda: self.create_certificate())
         self.a_save_text = self._act(tr("act.save_text"), lambda: self.save_text())
         self.a_print = self._act(tr("act.print"), lambda: self.print_document(),
                                  QKeySequence.StandardKey.Print)
@@ -314,7 +316,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
             self.open_in_group.addAction(a)
         (self.a_open_new if self.settings.open_new_window() else self.a_open_same).setChecked(True)
         self._slideshow = None
-        self.doc_actions = [self.a_close, self.a_save_as, self.a_save_password, self.a_save_text, self.a_print, *self.convert_actions, self.a_rot_left,
+        self.doc_actions = [self.a_close, self.a_save_as, self.a_save_password, self.a_encrypt_cert, self.a_save_text, self.a_print, *self.convert_actions, self.a_rot_left,
                             self.a_rot_right, self.a_move_up, self.a_move_down, self.a_insert_pdf,
                             self.a_insert_blank, self.a_extract, self.a_find, self.a_find_next,
                             self.a_find_prev, self.a_zoom_in, self.a_zoom_out, self.a_actual,
@@ -331,6 +333,8 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         m.addAction(self.a_save)
         m.addAction(self.a_save_as)
         m.addAction(self.a_save_password)
+        m.addAction(self.a_encrypt_cert)
+        m.addAction(self.a_create_cert)
         m.addAction(self.a_save_text)
         cm = m.addMenu(tr("menu.convert"))
         for a in self.convert_actions:
@@ -1055,6 +1059,129 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
                 return False
         path = path or self.ask_save_path(view)
         return bool(path) and self.save(view, path, password)
+
+    def ask_recipients(self, spec: dict, error: str) -> dict | None:
+        """Recipients, own certificate and permissions for Encrypt with Certificates. Replaced in tests."""
+        from ui.dialogs.recipients_dialog import ask_recipients
+        return ask_recipients(self, spec, error, [k.path for k in self._cert_keys], self.create_certificate)
+
+    def ask_identity(self) -> dict | None:
+        """Name, e-mail, password and years for a new certificate. Replaced in tests."""
+        from ui.dialogs.identity_dialog import ask_identity
+        return ask_identity(self)
+
+    def ask_identity_path(self, name: str) -> str | None:
+        """Where to save the new .pfx (the .cer goes next to it). Replaced in tests."""
+        from PySide6.QtCore import QStandardPaths
+        folder = os.path.dirname(self.settings.cert_path()) or QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.DocumentsLocation)
+        base = os.path.join(folder, "".join(c for c in name if c not in '\\/:*?"<>|') or "certificate")
+        path, _ = QFileDialog.getSaveFileName(self, tr("ident.save"), base + ".pfx", tr("ident.filter"))
+        return path or None
+
+    def create_certificate(self) -> str | None:
+        """File > Create Certificate: a self-signed certificate as name.pfx (private, with password) and
+        name.cer (public, for others). Its key is loaded into this window and becomes the default certificate.
+        Returns the .pfx path, or None."""
+        from core import pubsec
+        spec = self.ask_identity()
+        if spec is None:
+            return None
+        pfx = self.ask_identity_path(spec["name"])
+        if not pfx:
+            return None
+        if not pfx.lower().endswith((".pfx", ".p12")):
+            pfx += ".pfx"
+        cer = os.path.splitext(pfx)[0] + ".cer"
+        if os.path.exists(cer) and not self.confirm_overwrite([cer]):
+            return None
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            pubsec.create_identity(pfx, cer, spec["name"], spec["password"], spec["email"], spec["years"])
+            key = pubsec.load_key(pfx, spec["password"])
+        except pubsec.CertError as e:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, APP_NAME, str(e))
+            return None
+        QApplication.restoreOverrideCursor()
+        self._cert_keys.append(key)
+        self.settings.set_cert_path(pfx)
+        self.notify(tr("ident.done", pfx=pfx, cer=cer))
+        return pfx
+
+    def ask_encrypted_path(self, view) -> str | None:
+        """Target of Encrypt with Certificates. Replaced in tests."""
+        base = os.path.splitext(view.document().path)[0] + "_encrypted.pdf"
+        path, _ = QFileDialog.getSaveFileName(self, tr("act.encrypt_cert"), base, tr("filter.pdf"))
+        return path or None
+
+    def _own_certificate(self, path: str, password: str):
+        """The author's certificate: from a key loaded in this window, a .pfx (password) or a .cer file.
+        Raises pubsec.CertError."""
+        from core import pubsec
+        key = os.path.normcase(os.path.abspath(path))
+        for k in self._cert_keys:
+            if os.path.normcase(os.path.abspath(k.path)) == key:
+                return k.cert
+        if path.lower().endswith((".pfx", ".p12")):
+            k = pubsec.load_key(path, password)
+            pubsec.check_cert(k.cert)
+            self._cert_keys.append(k)
+            return k.cert
+        return pubsec.load_cert(path)
+
+    def encrypt_with_certificates(self, path: str | None = None) -> bool:
+        """File > Encrypt with Certificates: save the current tab (edits applied) as a new PDF that only the
+        chosen certificates' owners can open (AES-256). The tab keeps showing the original."""
+        from core import pubsec
+        from core.document import DocumentError
+        view = self.view
+        if view is None:
+            return False
+        spec, error = self.settings.recipients(), ""
+        if not spec.get("own_path"):
+            spec["own_path"] = self.settings.cert_path()
+        while True:
+            ans = self.ask_recipients(spec, error)
+            if ans is None:
+                return False
+            spec = ans
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                certs = [pubsec.load_cert(p) for p in spec["recipients"]]
+                own = self._own_certificate(spec["own_path"], spec.get("own_pw", "")) if spec["own"] else None
+            except pubsec.CertError as e:
+                error = str(e)
+                continue
+            finally:
+                QApplication.restoreOverrideCursor()
+            break
+        self.settings.set_recipients(spec)
+        path = path or self.ask_encrypted_path(view)
+        if not path:
+            return False
+        target = os.path.abspath(path)
+        if self.find_tab(target) >= 0:
+            QMessageBox.warning(self, APP_NAME, tr("msg.open_in_other_tab", path=target))
+            return False
+        if self._warn_used_elsewhere(target, view):
+            return False
+        self.statusBar().showMessage(tr("status.saving"))
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            view.document().export_encrypted(target, certs, own, run=self._run_busy, printing=spec["print"],
+                                             copying=spec["copy"], editing=spec["edit"])
+            err = None
+        except DocumentError as e:
+            err = str(e)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if err is not None:
+            self.statusBar().clearMessage()
+            QMessageBox.warning(self, APP_NAME, tr("msg.save_failed", path=target, err=err))
+            return False
+        self.statusBar().showMessage(tr("status.saved", path=target), 5000)
+        return True
 
     def save(self, view=None, path: str | None = None, password: str | None = None) -> bool:
         """Save the document of view (default: current tab) to path (default: the original file).

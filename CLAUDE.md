@@ -53,7 +53,9 @@ ui/thumbnail_panel.py   thumbnails (lazy render, max 300 loaded, multi-select, c
 ui/attachment_panel.py  attachments tab of the side panel (session 15): list, double-click / context menu saves one
 ui/slideshow.py         slideshow (session 12.6): full-screen window, one fitted page at a time
 ui/start_page.py        StartPage (`MainWindow.empty`, shown with no document): up to 10 recent files (click opens; missing ones grayed out) above the open/drop hint
-ui/dialogs/             dialogs (password_dialog, note_dialog, protect_dialog: Save with Password, watermark_dialog)
+ui/dialogs/             dialogs (password_dialog, note_dialog, protect_dialog: Save with Password, watermark_dialog,
+                        cert_dialog: .pfx + password, recipients_dialog: Encrypt with Certificates,
+                        identity_dialog: Create Certificate)
 resources/fonts/        NanumGothic-Regular.ttf (note font) + OFL.txt, NotoSans-Regular.ttf (fallback) + NotoSans-OFL.txt; bundle all
 resources/yolong_pdf.ico app/window/installer icon, made by tools/make_icon.py: page + red "PDF" band + the bird's head cut out of resources/brand/yolong_icon_1024.png (below 48 px: compact layout, head on top, "PDF" band below)
 resources/brand/       yolong_icon_1024.png: the Yolong character, also shown (128 px) in the About box (`MainWindow.about_box()`); bundled
@@ -479,6 +481,32 @@ tests/                  unittest
   `ask_attachment_path()` (replaced in tests) → `_with_certificate(filename, attempt, prompt="cert.prompt_attach")`
   (the loop shared with opening: window keys first, then `ask_certificate`). Opening a locked file shows
   `status.attach_locked`. Not done: opening an attachment directly (it would need a decrypted temp file).
+- Encrypt with Certificates (session 15, step 3): File > Encrypt with Certificates... writes a **new** file
+  (`PdfDocument.export_encrypted(path, certs, own, run, printing/copying/editing)`: `build()` of every page →
+  unencrypted temp file → `pubsec.encrypt_for` on `_run_busy` → os.replace; open files refused like Extract).
+  **Why a new file, not Save**: the author may not be a recipient, so the tab could not reopen the result; the
+  tab keeps the original. `encrypt_for`: AES-256 (adbe.pkcs7.s5, V5), **no PDF MAC** (`pdf_mac=False`: ISO 32004
+  is unknown to many readers), the recipients in one CMS group with the chosen permissions, the author's own
+  certificate in a second group with every permission (duplicates dropped). `pubsec.load_cert()` reads
+  .cer/.crt/.der (DER) and .pem; `check_cert()` refuses key types other than RSA/EC and certificates whose
+  KeyUsage lacks keyEncipherment (RSA) / keyAgreement (EC): signing-only certificates (`cert.err_cert_usage`).
+  Own certificate: a key already loaded in the window (no password), a .pfx/.p12 (password; the key is then kept
+  in `_cert_keys`, so opening the result asks nothing) or a .cer. Dialog (`RecipientsDialog`): recipient list
+  (name + expiry, expired ones red; bad files are refused when added), own certificate (default: the last
+  .pfx), print/copy/edit checkboxes; errors from loading reopen it with the red text (loop like opening).
+  Last choices in `Settings.recipients()` (paths and permissions, never the password). Tests replace
+  `ask_recipients(spec, error)` and `ask_encrypted_path(view)`. **Our viewer ignores the permission flags** when
+  opening (like password files: the R6 copy has P -4); Acrobat honors them.
+- Create Certificate (session 15, step 4): File > Create Certificate... and the "Create..." button next to the own
+  certificate in the recipients dialog (`create` callback). `IdentityDialog`: name, optional e-mail (subject
+  emailAddress + SAN), password twice (≥ 6 characters), validity 1–20 years (default 5); then
+  `ask_identity_path(name)` (default folder: the last .pfx's, else Documents) → `pubsec.create_identity()`:
+  self-signed RSA 3072, SHA-256, KeyUsage digitalSignature/nonRepudiation/keyEncipherment/dataEncipherment
+  (like an Acrobat digital ID), CA false; `<name>.pfx` (AES-256 PKCS#12) and `<name>.cer` (DER) next to it
+  (an existing .cer asks `confirm_overwrite`). The new key goes into `_cert_keys` and becomes `cert_path`, so
+  it works at once without the password; `notify(ident.done)` says which file to keep and which to give away.
+  No new dependency (cryptography is already bundled with pyHanko). Tests replace `ask_identity()`,
+  `ask_identity_path(name)`.
 
 ## Known bugs / fixes (session 13)
 - Render worker: `set_document()` clears `_current`; otherwise a page being rendered for the old generation
@@ -514,4 +542,4 @@ tests/                  unittest
 | 12.7 | UI in 8 more languages (ja, zh_CN, zh_TW, de, fr, es, ru, mn; lazy `core/locales`), installer languages, Noto Sans fallback for note text (accented Latin, Cyrillic), warning for characters no note font has (CJK) | ✅ Done |
 | 13 | Bug fixes from real use and a code review (see "Known bugs / fixes"); renamed to "Yolong PDF Reader"; v1.0.0 released | ✅ Done |
 | 14 | Thumbnail size (Ctrl+wheel / context menu, not saved); Save with Password (AES-256, or remove a password); images → PDF (open/insert png, jpg, ... fitted to A4); night mode; option (off by default) to reopen a file at its last page (and hand-set zoom), remembered for 100 files; toolbar buttons for continuous / single / two pages (drawn icons, same actions as View menu); zoom in/out buttons show a magnifier +/- icon, fit width/page a page with ↔ / ↕; checked toolbar buttons light gray (`TOOLBAR_STYLE` in app/main_window.py); full screen reading mode (F11); slideshow, full screen and recent files (drop-down after Open) toolbar buttons; text and image watermark (color, opacity, angle, pages, live preview); open .hwp 5 documents (text and tables, no Hancom Office needed); search in the side panel with a result list (page + context, click to go); files opened from Explorer: an open file goes to its window, others to the current window or a new one (View menu); start page lists up to 10 recent files above the open/drop hint; compact window: ☰ Menu button with hidden menu bar (Alt shows it, View > Menu Bar to keep it), tab bar only for 2+ documents (shown always since session 15), status bar off by default | ✅ Done |
-| 15 | Certificate security (pyHanko, lazy): ① open PubSec files with a .pfx + password (keys reused per window, clear errors), Save keeps the recipients; ② encrypted attachments only; ③ encrypt for recipients' certificates; ④ create a self-signed certificate | ① done; ② done (attachments panel, attachments-only encryption: read and save attachments, document not savable) |
+| 15 | Certificate security (pyHanko, lazy): ① open PubSec files with a .pfx + password (keys reused per window, clear errors), Save keeps the recipients; ② encrypted attachments only; ③ encrypt for recipients' certificates; ④ create a self-signed certificate | ① done; ② done (attachments panel, attachments-only encryption: read and save attachments, document not savable); ③ done (File > Encrypt with Certificates: recipients + own certificate, print/copy/edit permissions); ④ done (File > Create Certificate: self-signed .pfx + .cer) |
