@@ -113,7 +113,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         self.tabs.setTabsClosable(True)
         self.tabs.setMovable(True)
         self.tabs.setDocumentMode(True)
-        self.tabs.setTabBarAutoHide(True)      # no tab bar for a single document (more room for the page)
+        # tab bar even for a single document (session 15: auto-hiding it saved little room and the file name was missed)
         self.tabs.tabCloseRequested.connect(self.close_tab)
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self.empty = StartPage(self.settings.recent_files, self)     # no document open: recent files + hint

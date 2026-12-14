@@ -153,7 +153,7 @@ class ChromeMixin:
             tb.show()
             self.menuBar().setVisible(self.a_menubar.isChecked())
             self.statusBar().setVisible(self.settings.status_bar())
-            self.tabs.tabBar().setVisible(self.tabs.count() > 1)   # auto-hidden with a single tab
+            self.tabs.tabBar().show()
             self.dock.setVisible(side)
             self.showMaximized() if maximized else self.showNormal()
         if self.view:

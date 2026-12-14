@@ -174,7 +174,7 @@ class TabsTest(unittest.TestCase):
         self.assertFalse(w.a_fullscreen.isChecked())
         for widget in (tb, w.dock):
             self.assertTrue(widget.isVisible())
-        self.assertFalse(w.tabs.tabBar().isVisible())       # still auto-hidden with one tab
+        self.assertTrue(w.tabs.tabBar().isVisible())        # shown again, even with one tab
         self.assertFalse(w.statusBar().isVisible())         # off by default
         w.set_full_screen(True)
         w.close()                                            # closing leaves full screen first
@@ -182,7 +182,7 @@ class TabsTest(unittest.TestCase):
         self.settings.set_side_panel(side)
 
     def test_compact_chrome(self):
-        """Hidden menu bar (☰ button, Alt shows it), status bar off with messages as a notice, tab bar only for 2+ tabs."""
+        """Hidden menu bar (☰ button, Alt shows it), status bar off with messages as a notice, tab bar for every document."""
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
         from PySide6.QtWidgets import QToolBar
@@ -198,11 +198,11 @@ class TabsTest(unittest.TestCase):
         self.assertTrue(tb_actions[1].isSeparator())         # ☰ Menu | open ...
         self.assertIs(tb_actions[2], w.a_open)
         w.open_path(self.pdfs[0])
-        self.assertFalse(w.tabs.tabBar().isVisible())
+        self.assertTrue(w.tabs.tabBar().isVisible())         # the file name tab even for one document
         w.open_path(self.pdfs[1])
         self.assertTrue(w.tabs.tabBar().isVisible())
         w.close_document()
-        self.assertFalse(w.tabs.tabBar().isVisible())
+        self.assertTrue(w.tabs.tabBar().isVisible())
         # Alt alone shows the menu bar with its first menu open; closing the menu hides the bar again
         QTest.keyClick(w.view, Qt.Key.Key_Alt)
         pump(0.05)
