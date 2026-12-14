@@ -50,6 +50,7 @@ core/export/            conversion (session 10): convert() by extension; images.
 ui/page_view.py         PageView: Layout → request only visible rows (+2 rows before/after) → LRU cache (192 MB)
 ui/render_worker.py     background render thread (opens its own copy of the document, 'page' before 'thumb')
 ui/thumbnail_panel.py   thumbnails (lazy render, max 300 loaded, multi-select, context menu, drag to reorder) / ui/outline_panel.py outline / ui/search_panel.py search tab of the side panel (Ctrl+F)
+ui/attachment_panel.py  attachments tab of the side panel (session 15): list, double-click / context menu saves one
 ui/slideshow.py         slideshow (session 12.6): full-screen window, one fitted page at a time
 ui/start_page.py        StartPage (`MainWindow.empty`, shown with no document): up to 10 recent files (click opens; missing ones grayed out) above the open/drop hint
 ui/dialogs/             dialogs (password_dialog, note_dialog, protect_dialog: Save with Password, watermark_dialog)
@@ -460,7 +461,24 @@ tests/                  unittest
   used: no network); oscrypto is excluded in build_exe.bat (not imported at runtime). The DSA deprecation
   warning pyHanko's import triggers is filtered. Adds about 20–25 MB to the folder (cryptography's Rust
   module ~10 MB), roughly +8 MB to the setup. `python -m tests.test_pubsec <folder>` writes sample files
-  (alice/bob/carol .pfx with password "test", .cer, locked.pdf for Alice and Bob) for manual checks.
+  (alice/bob/carol .pfx with password "test", .cer, locked.pdf for Alice and Bob, attachment_locked.pdf whose
+  attachment is for Alice) for manual checks.
+- Attachments and attachments-only encryption (session 15, step 2): a PubSec file whose StmF/StrF are Identity
+  and only EFF encrypts (Acrobat's "encrypt only file attachments"; `pubsec.eff_only`) opens **without a key**:
+  `_open_locked()` → `pubsec.open_locked_attachments()` = `as_standard()` with a random file key (the pages are
+  plain); the MuPDF document is marked `_yolong_locked` → `PdfDocument.attachments_locked`. Its attachments are
+  read with pyHanko and a key (`pubsec.attachment()`: decrypt_pubkey + EmbeddedFiles name tree → /EF /F data);
+  `attachment_data(name, key)` raises CertificateRequired without a fitting key. **Such files can't be saved**
+  (`err.save_locked_attach`: re-encrypting only the attachments is not supported; Extract/Convert work, the
+  pages being plain). Other files: `attachment_data()` uses MuPDF's `embfile_get`, falling back to pyHanko with
+  `cert_key` (MuPDF accepts only StdCF/Identity as crypt filter names, so a stream with pyHanko's
+  `/Crypt /DefEmbeddedFile` filter fails there). `_open_pubsec` falls back to the plain pyHanko copy
+  (`decrypt(fast=False)`) if MuPDF can't open the fast form. UI: `ui/attachment_panel.py` = fourth side-panel tab,
+  **visible only when the document has attachments** (four tabs crowd the narrow panel); refilled on tab change;
+  the note "attachments are encrypted" for locked ones; `MainWindow.save_attachment(name)` →
+  `ask_attachment_path()` (replaced in tests) → `_with_certificate(filename, attempt, prompt="cert.prompt_attach")`
+  (the loop shared with opening: window keys first, then `ask_certificate`). Opening a locked file shows
+  `status.attach_locked`. Not done: opening an attachment directly (it would need a decrypted temp file).
 
 ## Known bugs / fixes (session 13)
 - Render worker: `set_document()` clears `_current`; otherwise a page being rendered for the old generation
@@ -496,4 +514,4 @@ tests/                  unittest
 | 12.7 | UI in 8 more languages (ja, zh_CN, zh_TW, de, fr, es, ru, mn; lazy `core/locales`), installer languages, Noto Sans fallback for note text (accented Latin, Cyrillic), warning for characters no note font has (CJK) | ✅ Done |
 | 13 | Bug fixes from real use and a code review (see "Known bugs / fixes"); renamed to "Yolong PDF Reader"; v1.0.0 released | ✅ Done |
 | 14 | Thumbnail size (Ctrl+wheel / context menu, not saved); Save with Password (AES-256, or remove a password); images → PDF (open/insert png, jpg, ... fitted to A4); night mode; option (off by default) to reopen a file at its last page (and hand-set zoom), remembered for 100 files; toolbar buttons for continuous / single / two pages (drawn icons, same actions as View menu); zoom in/out buttons show a magnifier +/- icon, fit width/page a page with ↔ / ↕; checked toolbar buttons light gray (`TOOLBAR_STYLE` in app/main_window.py); full screen reading mode (F11); slideshow, full screen and recent files (drop-down after Open) toolbar buttons; text and image watermark (color, opacity, angle, pages, live preview); open .hwp 5 documents (text and tables, no Hancom Office needed); search in the side panel with a result list (page + context, click to go); files opened from Explorer: an open file goes to its window, others to the current window or a new one (View menu); start page lists up to 10 recent files above the open/drop hint; compact window: ☰ Menu button with hidden menu bar (Alt shows it, View > Menu Bar to keep it), tab bar only for 2+ documents (shown always since session 15), status bar off by default | ✅ Done |
-| 15 | Certificate security (pyHanko, lazy): ① open PubSec files with a .pfx + password (keys reused per window, clear errors), Save keeps the recipients; ② encrypted attachments only; ③ encrypt for recipients' certificates; ④ create a self-signed certificate | ① done, awaiting user check |
+| 15 | Certificate security (pyHanko, lazy): ① open PubSec files with a .pfx + password (keys reused per window, clear errors), Save keeps the recipients; ② encrypted attachments only; ③ encrypt for recipients' certificates; ④ create a self-signed certificate | ① done; ② done (attachments panel, attachments-only encryption: read and save attachments, document not savable) |

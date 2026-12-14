@@ -34,6 +34,7 @@ from app.settings import Settings, system_language
 from core import i18n
 from core.i18n import tr
 from core.layout import MODE_CONTINUOUS, MODE_SINGLE, MODE_TWO
+from ui.attachment_panel import AttachmentPanel
 from ui.outline_panel import OutlinePanel
 from ui.page_view import FIT_NONE, FIT_PAGE, FIT_WIDTH, ZOOM_STEPS, PageView
 from ui.render_worker import RenderWorker
@@ -179,10 +180,14 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
     def _build_side_panel(self):
         self.thumbs = ThumbnailPanel(self.worker, self)
         self.outline = OutlinePanel(self)
+        self.attach_panel = AttachmentPanel(self)
+        self.attach_panel.saveRequested.connect(self.save_attachment)
         self.side_tabs = QTabWidget(self)
         self.side_tabs.addTab(self.thumbs, tr("panel.thumbs"))
         self.side_tabs.addTab(self.outline, tr("panel.outline"))
         self.side_tabs.addTab(self.search_panel, tr("panel.search"))
+        self.side_tabs.addTab(self.attach_panel, tr("panel.attachments"))
+        self.side_tabs.setTabVisible(self.side_tabs.indexOf(self.attach_panel), False)
         # the search tab is opened by Ctrl+F only, so it is never the remembered tab
         self.side_tabs.setCurrentIndex(min(self.settings.side_tab(), 1))
         self.side_tabs.currentChanged.connect(
@@ -497,6 +502,8 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
             return False
         view = self._add_tab(doc)
         self._restore_position(view)
+        if doc.attachments_locked:
+            self.statusBar().showMessage(tr("status.attach_locked"), 6000)
         self.settings.add_recent(path)
         self.settings.set_last_dir(os.path.dirname(path))
         return True
@@ -535,26 +542,32 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         return doc
 
     def _open_with_certificate(self, path: str):
-        """Open a file with certificate security (core.pubsec). Keys already loaded in this window are tried
-        first, so several files for the same certificate ask only once; otherwise ask_certificate() until a
-        key opens it. Returns None if cancelled; DocumentError for other failures goes to the caller."""
+        """Open a file with certificate security (core.pubsec). Returns None if cancelled; DocumentError for
+        other failures goes to the caller."""
+        from core.document import PdfDocument
+        return self._with_certificate(os.path.basename(path), lambda key: PdfDocument(path, key))
+
+    def _with_certificate(self, filename: str, attempt, **ask):
+        """attempt(key) with a certificate key: the keys already loaded in this window first (several files for
+        the same certificate ask only once), then ask_certificate() until one works. attempt raises
+        CertificateRequired for a key that doesn't fit. Returns its result, or None if cancelled."""
         from core import pubsec
-        from core.document import CertificateRequired, PdfDocument
+        from core.document import CertificateRequired
         for key in self._cert_keys:
             try:
-                return PdfDocument(path, key)
+                return attempt(key)
             except CertificateRequired:
                 pass
         pfx, error = self.settings.cert_path(), ""
         while True:
-            ans = self.ask_certificate(os.path.basename(path), pfx, error)
+            ans = self.ask_certificate(filename, pfx, error, **ask)
             if ans is None:
                 return None
             pfx, pw = ans
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
             try:
                 key = pubsec.load_key(pfx, pw)
-                doc = PdfDocument(path, key)
+                result = attempt(key)
             except (pubsec.CertError, CertificateRequired) as e:
                 error = str(e)
                 continue
@@ -562,12 +575,45 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
                 QApplication.restoreOverrideCursor()
             self._cert_keys.append(key)
             self.settings.set_cert_path(pfx)
-            return doc
+            return result
 
-    def ask_certificate(self, filename: str, pfx: str, error: str):
-        """(.pfx path, password) or None. Replaced in tests."""
+    def ask_certificate(self, filename: str, pfx: str, error: str, prompt: str = "cert.prompt"):
+        """(.pfx path, password) or None. prompt: the dialog text's key. Replaced in tests."""
         from ui.dialogs.cert_dialog import ask_certificate
-        return ask_certificate(self, filename, pfx, error)
+        return ask_certificate(self, filename, pfx, error, prompt)
+
+    def save_attachment(self, name: str, path: str | None = None) -> bool:
+        """Save attachment name of the current tab to a file. Attachments encrypted for certificates are
+        decrypted with a certificate key (_with_certificate)."""
+        from core.document import CertificateRequired, DocumentError
+        view = self.view
+        if view is None:
+            return False
+        doc = view.document()
+        path = path or self.ask_attachment_path(name)
+        if not path:
+            return False
+        try:
+            try:
+                data = doc.attachment_data(name)
+            except CertificateRequired:
+                data = self._with_certificate(doc.name, lambda key: doc.attachment_data(name, key),
+                                              prompt="cert.prompt_attach")
+                if data is None:
+                    return False
+            with open(path, "wb") as f:
+                f.write(data)
+        except (DocumentError, OSError) as e:
+            QMessageBox.warning(self, APP_NAME, tr("msg.save_failed", path=path, err=e))
+            return False
+        self.statusBar().showMessage(tr("status.attach_saved", name=os.path.basename(path)), 4000)
+        return True
+
+    def ask_attachment_path(self, name: str) -> str | None:
+        """Target file for an attachment. Replaced in tests."""
+        base = os.path.join(self.settings.last_dir() or os.path.dirname(self.view.document().path), name)
+        path, _ = QFileDialog.getSaveFileName(self, tr("dlg.save_attachment"), base, tr("filter.all"))
+        return path or None
 
     def _add_tab(self, doc) -> PageView:
         view = PageView(self.worker, self.tabs)
@@ -1129,6 +1175,9 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
             view.set_active(gen)
         self.thumbs.set_document(doc)
         self.outline.set_document(doc)
+        self.attach_panel.set_document(doc)
+        # the tab only for documents with attachments: four tabs crowd the narrow panel
+        self.side_tabs.setTabVisible(self.side_tabs.indexOf(self.attach_panel), bool(self.attach_panel.names()))
         self.search_panel.set_view(view)
         if view is None and self.search_panel.isVisible():
             self.search_panel.close_bar()

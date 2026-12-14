@@ -14,7 +14,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pymupdf
 
 from core import pubsec
-from core.document import CertificateRequired, PdfDocument
+from core.document import CertificateRequired, DocumentError, PdfDocument
 from core.i18n import set_language, tr
 from tests.test_editing import make_pdf
 
@@ -50,6 +50,37 @@ def encrypt_for(src: str, dst: str, certs, aes256: bool = True) -> None:
         w = writer.copy_into_new_writer(reader.PdfFileReader(io.BytesIO(f.read())))
     kw = {} if aes256 else {"version": SecurityHandlerVersion.RC4_OR_AES128, "keylen_bytes": 16}
     w.encrypt_pubkey([x509.Certificate.load(c) for c in certs], pdf_mac=False, **kw)
+    with open(dst, "wb") as f:
+        w.write(f)
+
+
+SECRET = b"TOP SECRET attachment body"
+
+
+def with_attachment(src: str, dst: str, certs, eff_only: bool) -> None:
+    """src with attachment secret.txt (SECRET), encrypted for the DER certificates: only the attachment
+    (eff_only, Acrobat's "encrypt only file attachments") or everything."""
+    from asn1crypto import x509
+    reader, writer, pk = pubsec._pyhanko()
+    from pyhanko.pdf_utils import embed
+    from pyhanko.pdf_utils.crypt.api import CryptFilterConfiguration
+    from pyhanko.pdf_utils.generic import NameObject as N
+    with open(src, "rb") as f:
+        w = writer.copy_into_new_writer(reader.PdfFileReader(io.BytesIO(f.read())))
+    certs = [x509.Certificate.load(c) for c in certs]
+    if eff_only:
+        cf = pk.PubKeyAESCryptFilter(keylen=32, acts_as_default=False)
+        cfc = CryptFilterConfiguration({N("/DefEmbeddedFile"): cf}, default_stream_filter=N("/Identity"),
+                                       default_string_filter=N("/Identity"), default_file_filter=N("/DefEmbeddedFile"))
+        sh = pk.PubKeySecurityHandler(pk.SecurityHandlerVersion.AES256, pk.PubKeyAdbeSubFilter.S5, 32,
+                                      crypt_filter_config=cfc)
+        cf.set_embedded_only()
+        sh.add_recipients(certs)
+        w._assign_security_handler(sh)
+    else:
+        w.encrypt_pubkey(certs, pdf_mac=False)
+    embed.embed_file(w, embed.FileSpec(file_spec_string="secret.txt", file_name="secret.txt",
+                                       embedded_data=embed.EmbeddedFileObject.from_file_data(w, SECRET)))
     with open(dst, "wb") as f:
         w.write(f)
 
@@ -140,6 +171,47 @@ class PubSecTest(unittest.TestCase):
         self.assertEqual(calls, [1])
         self.assertTrue(pubsec.is_pubsec(self.out("run.pdf")))
 
+    def test_attachments_only_encrypted(self):
+        """Step 2: the pages open without a certificate; the attachment needs a recipient's key; no saving."""
+        path = self.out("eff.pdf")
+        with_attachment(self.ids.plain, path, [self.ids.alice_cer], eff_only=True)
+        with open(path, "rb") as f:
+            self.assertNotIn(SECRET, f.read())
+        doc = PdfDocument(path)                       # no CertificateRequired
+        try:
+            self.assertTrue(doc.attachments_locked)
+            self.assertIn("page 2 marker", doc.page_text(1))
+            self.assertEqual([n for n, _ in doc.attachments()], ["secret.txt"])
+            with self.assertRaises(CertificateRequired):
+                doc.attachment_data("secret.txt")
+            with self.assertRaises(CertificateRequired):
+                doc.attachment_data("secret.txt", self.ids.key("carol"))
+            self.assertEqual(doc.attachment_data("secret.txt", self.ids.key("alice")), SECRET)
+            copy = doc.reopen()
+            self.assertTrue(copy.attachments_locked)
+            copy.close()
+            with self.assertRaises(DocumentError):
+                doc.save(self.out("eff_saved.pdf"))
+            doc.export_pages([0], self.out("eff_page.pdf"))   # pages are not encrypted: extracting works
+        finally:
+            doc.close()
+
+    def test_attachment_of_fully_encrypted_file(self):
+        path = self.out("full_att.pdf")
+        with_attachment(self.ids.plain, path, [self.ids.alice_cer], eff_only=False)
+        doc = PdfDocument(path, self.ids.key("alice"))
+        try:
+            self.assertFalse(doc.attachments_locked)
+            self.assertEqual(doc.attachment_data("secret.txt"), SECRET)
+        finally:
+            doc.close()
+        plain = PdfDocument(self.ids.plain)
+        try:
+            self.assertEqual(plain.attachments(), [])
+            self.assertFalse(plain.attachments_locked)
+        finally:
+            plain.close()
+
     def test_errors(self):
         with self.assertRaises(CertificateRequired) as cm:
             PdfDocument(self.ids.locked, self.ids.key("carol"))
@@ -220,6 +292,47 @@ class WindowTest(unittest.TestCase):
                 win.close()
 
 
+class AttachmentWindowTest(unittest.TestCase):
+    """Step 2 in the window: an attachments-only file opens without asking; saving its attachment asks once."""
+
+    def test_open_and_save_attachment(self):
+        from PySide6.QtWidgets import QApplication
+        from app.main_window import MainWindow
+        from app.settings import Settings
+        QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as folder:
+            ids = Ids(folder)
+            path = os.path.join(folder, "eff.pdf")
+            with_attachment(ids.plain, path, [ids.bob_cer], eff_only=True)
+            win = MainWindow(Settings(os.path.join(folder, "s.ini")))
+            asked = []
+
+            def ask(filename, pfx, error, prompt="cert.prompt"):
+                asked.append(prompt)
+                return (ids.pfx("bob"), PFX_PASSWORD)
+            win.ask_certificate = ask
+            try:
+                self.assertTrue(win.open_path(path))
+                self.assertEqual(asked, [])                       # pages open without a certificate
+                self.assertEqual(win.attach_panel.names(), ["secret.txt"])
+                self.assertTrue(win.side_tabs.isTabVisible(win.side_tabs.indexOf(win.attach_panel)))
+                win.open_path(ids.plain)                          # no attachments: no tab
+                self.assertFalse(win.side_tabs.isTabVisible(win.side_tabs.indexOf(win.attach_panel)))
+                win.tabs.setCurrentIndex(0)
+                self.assertTrue(win.attach_panel.note.isVisibleTo(win.attach_panel))
+                out = os.path.join(folder, "out.txt")
+                self.assertTrue(win.save_attachment("secret.txt", out))
+                self.assertEqual(asked, ["cert.prompt_attach"])
+                with open(out, "rb") as f:
+                    self.assertEqual(f.read(), SECRET)
+                self.assertTrue(win.save_attachment("secret.txt", out))   # the key is reused
+                self.assertEqual(len(asked), 1)
+            finally:
+                for v in win.views():
+                    v.document().history.clear()
+                win.close()
+
+
 def write_samples(folder: str) -> None:
     """Sample files for a manual check in the app or in Adobe Acrobat (password of every .pfx: "test")."""
     os.makedirs(folder, exist_ok=True)
@@ -227,7 +340,9 @@ def write_samples(folder: str) -> None:
     for name in ("alice", "bob", "carol"):
         with open(os.path.join(folder, name + ".cer"), "wb") as f:
             f.write(getattr(ids, name + "_cer"))
-    print("Written to", folder, "- locked.pdf opens with alice.pfx or bob.pfx, not carol.pfx")
+    with_attachment(ids.plain, os.path.join(folder, "attachment_locked.pdf"), [ids.alice_cer], eff_only=True)
+    print("Written to", folder, "- locked.pdf opens with alice.pfx or bob.pfx, not carol.pfx;",
+          "attachment_locked.pdf opens freely, its attachment needs alice.pfx")
 
 
 if __name__ == "__main__":

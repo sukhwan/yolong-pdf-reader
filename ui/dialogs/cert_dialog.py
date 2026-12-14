@@ -10,13 +10,14 @@ from core.i18n import tr
 
 
 class CertDialog(QDialog):
-    def __init__(self, parent: QWidget | None, filename: str, pfx: str = "", error: str = ""):
+    def __init__(self, parent: QWidget | None, filename: str, pfx: str = "", error: str = "",
+                 prompt: str = "cert.prompt"):
         super().__init__(parent)
         self.setWindowTitle(tr("cert.title"))
         box = QVBoxLayout(self)
-        prompt = QLabel(tr("cert.prompt", name=filename), self)
-        prompt.setWordWrap(True)
-        box.addWidget(prompt)
+        label = QLabel(tr(prompt, name=filename), self)
+        label.setWordWrap(True)
+        box.addWidget(label)
         form = QFormLayout()
         row = QHBoxLayout()
         self.path = QLineEdit(pfx, self)
@@ -56,9 +57,10 @@ class CertDialog(QDialog):
         super().accept()
 
 
-def ask_certificate(parent: QWidget | None, filename: str, pfx: str = "", error: str = ""):
-    """(pfx path, password), or None if cancelled."""
-    dlg = CertDialog(parent, filename, pfx, error)
+def ask_certificate(parent: QWidget | None, filename: str, pfx: str = "", error: str = "",
+                    prompt: str = "cert.prompt"):
+    """(pfx path, password), or None if cancelled. prompt: key of the explanation text ({name} = filename)."""
+    dlg = CertDialog(parent, filename, pfx, error, prompt)
     if dlg.exec() != QDialog.DialogCode.Accepted:
         return None
     return dlg.path.text().strip(), dlg.pw.text()

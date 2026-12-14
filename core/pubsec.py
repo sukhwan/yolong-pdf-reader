@@ -89,8 +89,9 @@ def load_key(path: str, password: str) -> Key:
                                                           serialization.NoEncryption())))
 
 
-def decrypt(path: str, key: Key) -> bytes:
-    """The file decrypted with key, as plain PDF bytes. Raises CertError if key is not a recipient."""
+def decrypt(path: str, key: Key, fast: bool = True) -> bytes:
+    """The file decrypted with key, as PDF bytes MuPDF opens (as_standard, or a plain copy when fast is False
+    or not possible). Raises CertError if key is not a recipient."""
     reader, writer, pubkey = _pyhanko()
     with open(path, "rb") as f:
         data = f.read()
@@ -107,9 +108,9 @@ def decrypt(path: str, key: Key) -> bytes:
         if not ok:
             raise CertError(tr("cert.err_not_recipient", name=key.subject))
         key.handler = sh
-        fast = as_standard(data, r, sh, pubkey)
-        if fast is not None:
-            return fast
+        quick = as_standard(data, r, sh, pubkey) if fast else None
+        if quick is not None:
+            return quick
         out = io.BytesIO()
         writer.copy_into_new_writer(r).write(out)
     except CertError:
@@ -119,30 +120,97 @@ def decrypt(path: str, key: Key) -> bytes:
     return out.getvalue()
 
 
-def _filter_name(f, pubkey) -> str | None:
-    """Standard crypt filter name for one of the file's filters: StdCF for AES-256, Identity; None otherwise."""
-    if isinstance(f, pubkey.IdentityCryptFilter):
-        return "Identity"
-    if isinstance(f, pubkey.PubKeyAESCryptFilter) and getattr(f, "keylen", 0) == 32:
-        return "StdCF"
+def _filters(sh, pubkey) -> list[str] | None:
+    """Standard filter names for the stream, string and embedded file filters (StdCF for AES-256, Identity;
+    MuPDF accepts no other names), or None if one is neither (no fast path). Streams that name another filter
+    in a /Crypt filter (pyHanko's encrypted attachments) can't be read by MuPDF: see attachment()."""
+    out = []
+    for f in (sh.get_stream_filter(), sh.get_string_filter(), sh.get_embedded_file_filter()):
+        if isinstance(f, pubkey.IdentityCryptFilter):
+            out.append("Identity")
+        elif isinstance(f, pubkey.PubKeyAESCryptFilter) and getattr(f, "keylen", 0) == 32:
+            out.append("StdCF")
+        else:
+            return None
+    return out
+
+
+def eff_only(sh, pubkey) -> bool:
+    """True if only embedded files (attachments) are encrypted: the document opens without a certificate."""
+    return (isinstance(sh.get_stream_filter(), pubkey.IdentityCryptFilter)
+            and isinstance(sh.get_string_filter(), pubkey.IdentityCryptFilter)
+            and not isinstance(sh.get_embedded_file_filter(), pubkey.IdentityCryptFilter))
+
+
+def open_locked_attachments(path: str) -> bytes | None:
+    """For a file whose attachments alone are encrypted for certificates: the file made readable by MuPDF
+    without any key (as_standard with a random file key: the pages are not encrypted, only the attachments,
+    which are then read with pyHanko and a key, see attachment()). None for any other file."""
+    reader, _, pubkey = _pyhanko()
+    with open(path, "rb") as f:
+        data = f.read()
+    try:
+        r = reader.PdfFileReader(io.BytesIO(data))
+        sh = r.security_handler
+        if not isinstance(sh, pubkey.PubKeySecurityHandler) or not eff_only(sh, pubkey):
+            return None
+    except Exception:
+        return None
+    return as_standard(data, r, sh, pubkey, fk=os.urandom(32))
+
+
+def attachment(path: str, name: str, key: Key) -> bytes:
+    """The decrypted content of attachment name (EmbeddedFiles name tree) of a file with certificate security."""
+    reader, _, pubkey = _pyhanko()
+    with open(path, "rb") as f:
+        r = reader.PdfFileReader(io.BytesIO(f.read()))
+    cred = pubkey.SimpleEnvelopeKeyDecrypter(cert=key.cert, private_key=key.private_key)
+    try:
+        ok = r.decrypt_pubkey(cred).status != pubkey.AuthStatus.FAILED
+    except Exception:
+        ok = False
+    if not ok:
+        raise CertError(tr("cert.err_not_recipient", name=key.subject))
+    try:
+        spec = _find_name(r.root["/Names"]["/EmbeddedFiles"], name)
+        if spec is None:
+            raise KeyError(name)
+        return spec["/EF"]["/F"].data
+    except Exception as e:
+        raise CertError(tr("cert.err_decrypt", err=e)) from e
+
+
+def _find_name(node, name: str, depth: int = 0):
+    """Value of name in a PDF name tree (/Names pairs, /Kids)."""
+    if depth > 32:
+        return None
+    if "/Names" in node:
+        pairs = node["/Names"]
+        for i in range(0, len(pairs) - 1, 2):
+            if str(pairs[i]) == name:
+                return pairs[i + 1]
+    for kid in node.get("/Kids", ()):
+        found = _find_name(kid.get_object() if hasattr(kid, "get_object") else kid, name, depth + 1)
+        if found is not None:
+            return found
     return None
 
 
-def as_standard(data: bytes, r, sh, pubkey) -> bytes | None:
+def as_standard(data: bytes, r, sh, pubkey, fk: bytes | None = None) -> bytes | None:
     """The file with an incremental update whose /Encrypt is a Standard R6 dictionary for the same file key and
     an empty user/owner password, so MuPDF opens it natively; None if the file is not AES-256 (V5).
 
     Why this works: with V5 every string and stream is encrypted with the file key itself (no per-object key),
-    and R6 stores the file key wrapped (/UE, /OE), so any key can be given a password. The old /Encrypt object
-    stays in the file, unreferenced. The bytes only live in memory (never written to disk)."""
+    and R6 stores the file key wrapped (/UE, /OE), so any key can be given a password. The old /Encrypt object stays in the file, unreferenced. The bytes only live in memory (never on disk).
+    fk: the file key (default: the authenticated handler's; a random one for open_locked_attachments)."""
     try:
         if sh.version != pubkey.SecurityHandlerVersion.AES256:
             return None
-        names = [_filter_name(f, pubkey) for f in (sh.get_stream_filter(), sh.get_string_filter(),
-                                                    sh.get_embedded_file_filter())]
-        if None in names:
+        names = _filters(sh, pubkey)
+        if names is None:
             return None
-        fk = sh.get_file_encryption_key()
+        if fk is None:
+            fk = sh.get_file_encryption_key()
         tr_ = r.trailer
         size = int(tr_["/Size"])
         prev = int(data[data.rindex(b"startxref"):].split()[1])
@@ -158,7 +226,8 @@ def as_standard(data: bytes, r, sh, pubkey) -> bytes | None:
     except Exception:
         return None
     body = data if data.endswith(b"\n") else data + b"\n"
-    obj = f"{size} 0 obj\n".encode() + _r6_dict(fk, bool(getattr(sh, "encrypt_metadata", True)), *names) + b"\nendobj\n"
+    obj = (f"{size} 0 obj\n".encode() + _r6_dict(fk, bool(getattr(sh, "encrypt_metadata", True)), *names)
+           + b"\nendobj\n")
     tail = (f"xref\n0 1\n0000000000 65535 f \n{size} 1\n{len(body):010d} 00000 n \n"
             f"trailer\n<<{''.join(parts)}>>\nstartxref\n{len(body) + len(obj)}\n%%EOF\n")
     return body + obj + tail.encode()

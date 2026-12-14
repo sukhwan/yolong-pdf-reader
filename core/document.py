@@ -68,6 +68,41 @@ class PdfDocument:
         return self._sources[0][1]
 
     @property
+    def attachments_locked(self) -> bool:
+        """The file's attachments alone are encrypted for certificates (the pages are not): attachment_data()
+        needs a key, and the file can't be saved (re-encrypting only the attachments is not supported)."""
+        return bool(getattr(self._doc, "_yolong_locked", False))
+
+    def attachments(self) -> list[tuple[str, int]]:
+        """(name, size in bytes or -1 if unknown) of the file's attachments (embedded files)."""
+        out = []
+        try:
+            for name in self._doc.embfile_names():
+                info = self._doc.embfile_info(name)
+                size = info.get("size", -1)
+                out.append((name, size if isinstance(size, int) else -1))
+        except Exception:
+            pass
+        return out
+
+    def attachment_data(self, name: str, key: pubsec.Key | None = None) -> bytes:
+        """The content of attachment name. Locked attachments (attachments_locked) need key: without one, or with
+        a key that is not a recipient, CertificateRequired is raised."""
+        if not self.attachments_locked:
+            try:
+                return self._doc.embfile_get(name)
+            except Exception as e:
+                key = key or self.cert_key   # e.g. a /Crypt filter MuPDF can't read: pyHanko can
+                if key is None:
+                    raise DocumentError(str(e)) from e
+        if key is None:
+            raise CertificateRequired(tr("cert.required"))
+        try:
+            return pubsec.attachment(self.path, name, key)
+        except pubsec.CertError as e:
+            raise CertificateRequired(str(e)) from None
+
+    @property
     def cert_key(self) -> pubsec.Key | None:
         """The certificate key the file was opened with (certificate security), else None."""
         pw = self._password
@@ -99,6 +134,9 @@ class PdfDocument:
             raise DocumentError(str(e)) from None
         except Exception as e:  # FileNotFoundError, FileDataError, etc.
             if pubsec.is_pubsec(path):          # MuPDF can't open certificate security
+                doc = _open_locked(path)        # only the attachments encrypted: no key needed to read it
+                if doc is not None:
+                    return doc
                 raise CertificateRequired(tr("cert.required")) from None
             raise DocumentError(str(e)) from e
         if doc.needs_pass and password is None and pubsec.is_pubsec(path):   # first open only (no reopen scan)
@@ -269,6 +307,8 @@ class PdfDocument:
         Certificate security is kept by encrypting the written file again with pyHanko (slow for big files):
         run(fn) may run that step on another thread (the UI passes a busy dialog); it touches no document."""
         target = os.path.abspath(path or self.path)
+        if self.attachments_locked:
+            raise DocumentError(tr("err.save_locked_attach"))
         refs = self.pages
         try:
             if all(r.source == 0 for r in refs):
@@ -767,25 +807,44 @@ def _as_pdf(path: str, doc) -> "pymupdf.Document":
     return pymupdf.open("pdf", data)
 
 
+def _cached(path: str, tag, make) -> bytes | None:
+    """make() -> bytes, cached per (file, tag) with the converted documents (reopen() copies reuse them)."""
+    st = os.stat(path)
+    ck = (os.path.normcase(path), st.st_mtime_ns, st.st_size, tag)
+    with _converted_lock:
+        if ck in _converted:
+            return _converted[ck]
+    data = make()
+    with _converted_lock:
+        if ck not in _converted and len(_converted) >= 4:
+            _converted.pop(next(iter(_converted)))
+        _converted[ck] = data
+    return data
+
+
 def _open_pubsec(path: str, key: pubsec.Key) -> "pymupdf.Document":
-    """A file with certificate security, decrypted by pyHanko into an in-memory PDF. The bytes are cached per
-    (file, key) like _as_pdf, so reopen() copies (render, search) don't decrypt again."""
+    """A file with certificate security, made readable for MuPDF with key (pubsec.decrypt). If MuPDF can't
+    open the fast form (a variant not seen in testing), the file is decrypted the slow, plain way instead."""
     try:
-        st = os.stat(path)
-        ck = (os.path.normcase(path), st.st_mtime_ns, st.st_size, key)
-        with _converted_lock:
-            data = _converted.get(ck)
-        if data is None:
-            data = pubsec.decrypt(path, key)
-            with _converted_lock:
-                if ck not in _converted and len(_converted) >= 4:
-                    _converted.pop(next(iter(_converted)))
-                _converted[ck] = data
-        return pymupdf.open("pdf", data)
+        try:
+            return pymupdf.open("pdf", _cached(path, key, lambda: pubsec.decrypt(path, key)))
+        except (RuntimeError, pymupdf.FileDataError):
+            return pymupdf.open("pdf", _cached(path, (key, "plain"), lambda: pubsec.decrypt(path, key, False)))
     except pubsec.CertError as e:
         raise CertificateRequired(str(e)) from None
     except Exception as e:
         raise DocumentError(str(e)) from e
+
+
+def _open_locked(path: str):
+    """A file whose attachments alone are encrypted for certificates, opened without a key (marked with
+    _yolong_locked; see PdfDocument.attachments_locked), or None for any other certificate-protected file."""
+    data = _cached(path, "locked", lambda: pubsec.open_locked_attachments(path))
+    if data is None:
+        return None
+    doc = pymupdf.open("pdf", data)
+    doc._yolong_locked = True
+    return doc
 
 
 def _encryption(password: str | pubsec.Key | None) -> dict:
