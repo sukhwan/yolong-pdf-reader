@@ -16,6 +16,7 @@ class FakeWindow:
     def __init__(self, name, pid, open_files=(), active=0.0):
         self.open = {si.key(p) for p in open_files}
         self.active = active
+        self.hung = False
         self.log = []
         self.server = si.Server(f"{si.PIPE_DIR}{si.prefix(name)}{pid}")
         self.server.ready(self.handle)
@@ -24,6 +25,8 @@ class FakeWindow:
         self.log.append((msg["cmd"], msg["paths"]))
         if msg["cmd"] == "query":
             return {"open": [p for p in msg["paths"] if si.key(p) in self.open], "active": self.active}
+        if self.hung:
+            return None                    # like main._Relay.ask when the window doesn't answer in time
         self.open |= {si.key(p) for p in msg["paths"]}
         return {"ok": True}
 
@@ -86,6 +89,23 @@ class SingleInstanceTest(unittest.TestCase):
         self.assertEqual(w.log[-1], ("open", []))
         server, files = self.claim([], new_window=True)   # new window mode: a window of its own
         self.assertEqual(files, [])
+
+    def test_hung_window_does_not_swallow_files(self):
+        w = self.window([self.a])
+        w.hung = True
+        server, files = self.claim([self.b])              # not handed over: this process opens it
+        self.assertEqual(files, [self.b])
+        self.assertIsNotNone(server)
+        self.assertEqual(w.log, [("query", [self.b]), ("open", [self.b])])
+
+    def test_relay_timeout(self):
+        import main
+        relay = main._Relay()                             # nothing runs the queued signal here
+        old, si.REPLY_TIMEOUT = si.REPLY_TIMEOUT, 0.05
+        try:
+            self.assertIsNone(relay.ask({"cmd": "open", "paths": []}))
+        finally:
+            si.REPLY_TIMEOUT = old
 
     def test_bad_message_is_ignored(self):
         from multiprocessing.connection import Client

@@ -21,11 +21,13 @@ class _Relay(QObject):
         super().__init__()
         self.handler = None
 
-    def ask(self, msg: dict) -> dict:
-        """Called on the listening thread: wait for the window's answer."""
-        box = {"msg": msg, "reply": {}, "done": threading.Event()}
+    def ask(self, msg: dict) -> dict | None:
+        """Called on the listening thread: wait for the window's answer. None if it doesn't answer in time
+        (the window is busy or hung): the new start then opens the files in a window of its own."""
+        box = {"msg": msg, "reply": None, "done": threading.Event()}
         self.request.emit(box)
-        box["done"].wait(single_instance.REPLY_TIMEOUT)
+        if not box["done"].wait(single_instance.REPLY_TIMEOUT):
+            return None
         return box["reply"]
 
     def answer(self, box) -> None:

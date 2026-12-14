@@ -323,7 +323,9 @@ tests/                  unittest
   keeps the rest for its own window (returns (server, files) or None = exit). A start without files brings the
   most recent window forward (same window mode). `Server` holds messages until `ready(handler)` (the window
   exists); `_Relay` in main.py runs `MainWindow.handover(msg)` on the UI thread (queued signal + Event, 10 s
-  timeout) and returns its reply; `changeEvent` stamps `last_active`. The sender calls
+  timeout) and returns its reply (None on timeout: the server then closes without replying, so the
+  new start opens the files itself — before, an empty reply counted as handed over and the files were lost while
+  a window was busy or hung); `changeEvent` stamps `last_active`. The sender calls
   `AllowSetForegroundWindow(ASFW_ANY)` so Windows lets that window come forward. **Why stdlib, not QLocalServer**:
   QtNetwork would add a Qt module and DLLs to the bundle. **Why JSON, not pickle**: nothing received is executed.
   Local only (no network). **Testing**: Explorer opens the *installed* exe, so a run.bat build is only reached by

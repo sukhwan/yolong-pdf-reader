@@ -103,7 +103,7 @@ class Server:
         threading.Thread(target=self._loop, name="single-instance", daemon=True).start()
 
     def ready(self, handler) -> None:
-        """handler(msg: dict) -> dict, called on the listening thread."""
+        """handler(msg: dict) -> dict, or None if the window didn't answer; called on the listening thread."""
         self._handler = handler
         self._ready.set()
 
@@ -123,7 +123,11 @@ class Server:
                 paths = msg.get("paths") if isinstance(msg, dict) else None
                 if (isinstance(paths, list) and all(isinstance(p, str) for p in paths)
                         and msg.get("cmd") in ("query", "open") and self._ready.wait(REPLY_TIMEOUT)):
-                    conn.send_bytes(json.dumps(self._handler(msg)).encode("utf-8"))
+                    reply = self._handler(msg)
+                    # None = the window didn't answer: close without a reply, so the sender's request() returns
+                    # None and it opens the files itself (an empty reply would count as "handed over")
+                    if reply is not None:
+                        conn.send_bytes(json.dumps(reply).encode("utf-8"))
             except (OSError, EOFError, ValueError, AttributeError):
                 pass
             finally:
