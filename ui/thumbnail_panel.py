@@ -104,7 +104,8 @@ class ThumbnailPanel(QListWidget):
         self._width_timer = QTimer(self, singleShot=True, interval=150,
                                    timeout=lambda: self.widthWanted.emit(self._tw() + 60))
         self.verticalScrollBar().valueChanged.connect(lambda _: self._timer.start())
-        self.itemClicked.connect(lambda it: self.pageRequested.emit(self.row(it)))
+        # a Ctrl+click that deselects a page doesn't go there: set_current() would select it alone again
+        self.itemClicked.connect(lambda it: it.isSelected() and self.pageRequested.emit(self.row(it)))
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setDragEnabled(True)
         self.setAcceptDrops(True)

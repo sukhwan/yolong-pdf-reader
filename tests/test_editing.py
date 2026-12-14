@@ -131,6 +131,28 @@ class EditingTest(unittest.TestCase):
         w.a_delete.trigger()                      # cannot delete them all
         self.assertEqual(self.doc.page_count, 6)
 
+    def test_ctrl_click_toggles_thumbnail(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        w = self.win
+        w.side_tabs.setCurrentWidget(w.thumbs)
+        w.dock.show()
+        pump(0.05)
+
+        def click(page, mods=Qt.KeyboardModifier.NoModifier):
+            w.thumbs.scrollToItem(w.thumbs.item(page))
+            pos = w.thumbs.visualItemRect(w.thumbs.item(page)).center()
+            QTest.mouseClick(w.thumbs.viewport(), Qt.MouseButton.LeftButton, mods, pos)
+            pump(0.01)
+
+        ctrl = Qt.KeyboardModifier.ControlModifier
+        click(0)
+        click(2, ctrl)
+        click(3, ctrl)
+        self.assertEqual(w.thumbs.selected_pages(), [0, 2, 3])
+        click(2, ctrl)                            # Ctrl+click on a selected page deselects it
+        self.assertEqual(w.thumbs.selected_pages(), [0, 3])
+
     def test_delete_asks_first(self):
         w = self.win
         self.delete_answer = False
