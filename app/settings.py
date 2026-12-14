@@ -7,7 +7,7 @@ import sys
 
 from PySide6.QtCore import QByteArray, QSettings
 
-MAX_RECENT = 10
+MAX_RECENT = 20       # all on the start page; the File menu shows the first 10
 MAX_POSITIONS = 100   # files whose last page/zoom is remembered
 ORG = APP = "Yolong PDF Reader"
 # earlier names (organization = application), newest first: the re-released 1.0.0 ("Yolong PDF") and the

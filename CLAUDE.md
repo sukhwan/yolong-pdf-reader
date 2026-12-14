@@ -35,7 +35,7 @@ app/chrome.py           ChromeMixin for MainWindow: ☰ menu button + hidden men
 app/icons.py            drawn toolbar icons: view modes (`mode_icon`: continuous / single / two pages), zoom in/out (`zoom_icon`: magnifier +/-), fit width/page (`fit_icon`: page with ↔ / ↕), ☰ (`menu_icon`), slideshow / full screen (`slideshow_icon`, `fullscreen_icon`), recent files (`recent_icon`)
 app/printing.py         printing (session 9): QPrintDialog, page range, renders pages to a QPrinter (lazy import)
 app/annotate.py         AnnotateMixin for MainWindow: highlighter and text tools/colors, add/move/edit/delete, light refresh, page context menu
-app/settings.py         QSettings wrapper (10 recent files, last page per file, window geometry, fit mode, language). Tests use Settings(ini_path)
+app/settings.py         QSettings wrapper (20 recent files, last page per file, window geometry, fit mode, language). Tests use Settings(ini_path)
 core/document.py        PdfDocument: open, password, sources (merging), page sizes, outline, render (RGB buffer), reopen(), editing, save(), export_pages()
 core/layout.py          row grouping and page rectangles per view mode (continuous/single/two pages)
 core/page_ops.py        PageRef page list, edit commands (rotate/delete/move/insert), History (Undo/Redo, modified flag)
@@ -52,7 +52,7 @@ ui/render_worker.py     background render thread (opens its own copy of the docu
 ui/thumbnail_panel.py   thumbnails (lazy render, max 300 loaded, multi-select, context menu, drag to reorder) / ui/outline_panel.py outline / ui/search_panel.py search tab of the side panel (Ctrl+F)
 ui/attachment_panel.py  attachments tab of the side panel (session 15): list, double-click / context menu saves one
 ui/slideshow.py         slideshow (session 12.6): full-screen window, one fitted page at a time
-ui/start_page.py        StartPage (`MainWindow.empty`, shown with no document): up to 10 recent files (click opens; missing ones grayed out) above the open/drop hint
+ui/start_page.py        StartPage (`MainWindow.empty`, shown with no document): up to 20 recent files in a scrolling list with Clear List (click opens; missing ones grayed out) above the open/drop hint
 ui/dialogs/             dialogs (password_dialog, note_dialog, protect_dialog: Save with Password, watermark_dialog,
                         cert_dialog: .pfx + password, recipients_dialog: Encrypt with Certificates,
                         identity_dialog: Create Certificate)
@@ -320,6 +320,10 @@ tests/                  unittest
   (a callable) and rebuilds its rows in `showEvent` and `refresh()`; `refresh()` is also called after
   Clear List (`MainWindow._clear_recent`) and after a failed open (a missing file leaves the list while the page
   is visible). Rows are flat QPushButtons "name\nfolder" (folder elided in the middle, full path as tooltip).
+  Session 15: `MAX_RECENT` 20 (the File menu keeps the first `MENU_RECENT` 10, access keys &1..&0); the rows sit in
+  a QScrollArea whose maximum height is the rows' height, so it takes only what it needs and scrolls (thin dark
+  scroll bar, as needed) when the window is lower; a "Clear List" button right of the title emits
+  `clearRequested` → `_clear_recent()` (no confirmation, like the menu item).
 
 - Single instance (session 14): a file opened from Explorer that is already open in a running window is never
   opened again: that window switches to its tab and comes to the front. Other files go to the most recently

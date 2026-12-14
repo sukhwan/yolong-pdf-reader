@@ -47,6 +47,7 @@ CONVERT_EXT = {"image": ".png", "docx": ".docx", "xlsx": ".xlsx", "pptx": ".pptx
 APP_NAME = "Yolong PDF Reader"
 APP_VERSION = "1.0.1"
 APP_URL = "https://github.com/sukhwan/yolong-pdf-reader"   # source code (AGPL), shown in the About box
+MENU_RECENT = 10      # File > Recent Files: access keys &1..&0 (the start page lists all, up to MAX_RECENT)
 # the Yolong character shown in the About box (also the source of the icon's head; bundled by build_exe.bat)
 BRAND_IMAGE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                            "resources", "brand", "yolong_icon_1024.png")
@@ -120,6 +121,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self.empty = StartPage(self.settings.recent_files, self)     # no document open: recent files + hint
         self.empty.openRequested.connect(self.open_path)
+        self.empty.clearRequested.connect(self._clear_recent)
         self.search_panel = SearchPanel(self)      # a tab of the side panel (built with the dock below)
         self.stack = QStackedWidget(self)
         self.stack.addWidget(self.empty)
@@ -1317,7 +1319,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
     def _fill_recent_menu(self):
         m = self.recent_menu
         m.clear()
-        files = self.settings.recent_files()
+        files = self.settings.recent_files()[:MENU_RECENT]
         for i, path in enumerate(files, 1):
             a = m.addAction(f"&{i % 10}  {path}")
             a.triggered.connect(lambda _=False, p=path: self.open_path(p))

@@ -97,15 +97,27 @@ class TabsTest(unittest.TestCase):
         page.buttons[2].click()                               # b.pdf
         self.assertEqual(os.path.basename(w.view.document().path), "b.pdf")
         w.close_tab(0)
-        w._clear_recent()
+        self.assertTrue(page.clear_button.isVisible())
+        page.clear_button.click()                             # Clear List on the start page
+        self.assertEqual(self.settings.recent_files(), [])
         self.assertEqual(page.buttons, [])
         self.assertFalse(page.column.isVisible())
 
-    def test_start_page_shows_at_most_ten(self):
-        for i in range(12):
+    def test_start_page_shows_twenty_and_scrolls(self):
+        """Up to 20 files on the start page (the File menu keeps 10); a low window scrolls the list."""
+        w = self.win
+        for i in range(22):
             self.settings.add_recent(os.path.join(self.tmp.name, f"x{i}.pdf"))
-        self.win.empty.refresh()
-        self.assertEqual(len(self.win.empty.buttons), 10)
+        w.empty.refresh()
+        self.assertEqual(len(w.empty.buttons), 20)
+        self.assertEqual(w.empty.buttons[0].toolTip(), os.path.join(self.tmp.name, "x21.pdf"))
+        w._fill_recent_menu()
+        self.assertEqual(len([a for a in w.recent_menu.actions() if a.text().startswith("&")]), 10)
+        w.resize(900, 500)
+        pump(0.05)
+        bar = w.empty.scroll.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 0)                  # not all rows fit: the list scrolls
+        self.assertLess(w.empty.column.geometry().bottom(), w.empty.hint.geometry().top())
 
     def test_settings_use_ini_not_registry(self):
         self.win._set_view_mode(MODE_SINGLE)
