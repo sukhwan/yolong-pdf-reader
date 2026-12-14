@@ -55,6 +55,7 @@ STRINGS = {
     "btn.dont_save": "不要儲存",
     "act.undo": "復原(&U)",
     "act.copy": "複製(&C)",
+    "act.select_all": "全選(&A)",
     "act.select": "選取文字(&S)",
     "act.hand": "手形工具(&A)",
     "status.copied": "已複製選取的文字",

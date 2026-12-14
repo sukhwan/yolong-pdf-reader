@@ -55,6 +55,7 @@ STRINGS = {
     "btn.dont_save": "Хадгалахгүй",
     "act.undo": "&Буцаах",
     "act.copy": "&Хуулах",
+    "act.select_all": "&Бүгдийг сонгох",
     "act.select": "Текст &сонгох",
     "act.hand": "&Гар хэрэгсэл",
     "status.copied": "Сонгосон текстийг хууллаа",

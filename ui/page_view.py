@@ -111,6 +111,7 @@ class PageView(QAbstractScrollArea):
     highlightRequested = Signal(int, object, object)   # page, drag start, drag end (display points)
     textRequested = Signal(int, object, object)        # page, press, release (display points)
     contextRequested = Signal(int, object, QPoint)     # page, point (display points), global position
+    pressed = Signal()             # any mouse press on the page area (Select All: the page view is in use again)
 
     def __init__(self, worker, parent=None):
         super().__init__(parent)
@@ -137,6 +138,7 @@ class PageView(QAbstractScrollArea):
         self._tool = TOOL_SELECT
         self._night = False
         self._selection = None     # select tool: (page, start, end, display rects) after a drag
+        self._all: dict[int, list] | None = None   # Select All: page -> display rects (filled while painting)
         self._pan = None           # hand tool: (press position, horizontal value, vertical value)
         self._tool_color = QColor(255, 235, 60)
         self._drag = None          # (page, start point) while dragging with the highlighter
@@ -150,7 +152,7 @@ class PageView(QAbstractScrollArea):
     # ---------------- Public API ----------------
     def set_document(self, doc) -> None:
         self._doc = doc
-        self._selection = None
+        self._selection = self._all = None
         self._cancel_drag()
         self._sizes = doc.page_sizes() if doc else []
         self._page = 0
@@ -175,7 +177,7 @@ class PageView(QAbstractScrollArea):
         if not self._doc:
             return
         self._sizes = self._doc.page_sizes()
-        self._selection = None     # page numbers may have changed
+        self._selection = self._all = None     # page numbers may have changed
         self._cancel_drag()
         self._cache.clear()
         self._stale.clear()
@@ -211,7 +213,7 @@ class PageView(QAbstractScrollArea):
         if color is not None:
             self._tool_color = QColor(color)
         self._drag, self._preview, self._note_box = None, [], None
-        self._selection = self._pan = None
+        self._selection = self._pan = self._all = None
         shape = {TOOL_SELECT: Qt.CursorShape.IBeamCursor, TOOL_HAND: Qt.CursorShape.OpenHandCursor,
                  TOOL_HIGHLIGHT: Qt.CursorShape.IBeamCursor, TOOL_TEXT: Qt.CursorShape.CrossCursor}
         self.viewport().setCursor(shape.get(tool, Qt.CursorShape.ArrowCursor))
@@ -220,8 +222,19 @@ class PageView(QAbstractScrollArea):
     def tool(self) -> str:
         return self._tool
 
+    def select_all(self) -> None:
+        """Select the text of every page (shown on the pages in view; Copy takes the whole document)."""
+        if self._doc:
+            self._cancel_drag()
+            self._selection, self._all = None, {}
+            self.viewport().update()
+
     def selected_text(self) -> str:
-        if self._selection is None or not self._doc:
+        if not self._doc:
+            return ""
+        if self._all is not None:
+            return "\n".join(self._doc.page_text(i).rstrip("\n") for i in range(self.page_count()))
+        if self._selection is None:
             return ""
         page, a, b, _ = self._selection
         return self._doc.selected_text(page, a, b)
@@ -589,6 +602,12 @@ class PageView(QAbstractScrollArea):
         elif self._selection:
             for rect in self._selection[3]:
                 p.fillRect(self._match_rect(self._selection[0], rect).translated(-sx, -sy), SELECTION)
+        elif self._all is not None:
+            for index in shown:
+                if index not in self._all:
+                    self._all[index] = self._doc.all_text_rects(index)
+                for rect in self._all[index]:
+                    p.fillRect(self._match_rect(index, rect).translated(-sx, -sy), SELECTION)
         p.end()
         # pre-render a margin before and after
         if self._mode == MODE_SINGLE:
@@ -615,14 +634,15 @@ class PageView(QAbstractScrollArea):
                            HIT_CUR if is_cur else HIT)
 
     def mousePressEvent(self, event) -> None:
+        self.pressed.emit()
         left = event.button() == Qt.MouseButton.LeftButton
         if self._tool == TOOL_HAND and left and self._doc:
             self._pan = (event.position(), self.horizontalScrollBar().value(), self.verticalScrollBar().value())
             self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
             event.accept()
             return
-        if self._tool == TOOL_SELECT and left and self._selection is not None:
-            self._selection = None
+        if self._tool == TOOL_SELECT and left and (self._selection is not None or self._all is not None):
+            self._selection = self._all = None
             self.viewport().update()
         if self._tool in (TOOL_SELECT, TOOL_HIGHLIGHT, TOOL_TEXT) and left and self._doc:
             hit = self.page_at(event.position())

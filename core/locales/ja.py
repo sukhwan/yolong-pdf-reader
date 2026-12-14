@@ -55,6 +55,7 @@ STRINGS = {
     "btn.dont_save": "保存しない",
     "act.undo": "元に戻す(&U)",
     "act.copy": "コピー(&C)",
+    "act.select_all": "すべて選択(&A)",
     "act.select": "テキスト選択(&S)",
     "act.hand": "手のひらツール(&A)",
     "status.copied": "選択したテキストをコピーしました",

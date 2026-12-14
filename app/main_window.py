@@ -108,6 +108,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         install_qt_translator(i18n.set_language(self.settings.language() or system_language()))
         self.worker = RenderWorker(self)
         self._active: PageView | None = None
+        self._thumbs_last = False       # the thumbnail panel was clicked last (Select All)
         self._cert_keys: list = []      # pubsec.Key objects loaded in this window (certificate security)
         self.tabs = QTabWidget(self)
         self.tabs.setTabsClosable(True)
@@ -199,12 +200,13 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         self.dock.visibilityChanged.connect(
             lambda _: self.isVisible() and not self.is_full_screen()
             and self.settings.set_side_panel(self.dock.isVisible()))
-        self.thumbs.pageRequested.connect(self._go_from_panel)
+        self.thumbs.pageRequested.connect(lambda page: self._go_from_panel(page, thumbs=True))
         self.thumbs.widthWanted.connect(
             lambda w: self.resizeDocks([self.dock], [w], Qt.Orientation.Horizontal))
         self.outline.pageRequested.connect(self._go_from_panel)
 
-    def _go_from_panel(self, page: int):
+    def _go_from_panel(self, page: int, thumbs: bool = False):
+        self._thumbs_last = thumbs       # Ctrl+A selects every thumbnail after a thumbnail click
         if self.view:
             self.view.go_to(page, force=True)
             self.view.setFocus()
@@ -335,7 +337,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         m.addSeparator()
         m.addAction(self.a_exit)
         m = mb.addMenu(tr("menu.edit"))
-        for a in (self.a_undo, self.a_redo, None, self.a_copy, None, self.a_find, self.a_find_next,
+        for a in (self.a_undo, self.a_redo, None, self.a_copy, self.a_select_all, None, self.a_find, self.a_find_next,
                   self.a_find_prev):
             m.addSeparator() if a is None else m.addAction(a)
         m = mb.addMenu(tr("menu.page"))

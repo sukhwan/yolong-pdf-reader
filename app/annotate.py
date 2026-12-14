@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QTransform
-from PySide6.QtWidgets import QMenu, QToolButton
+from PySide6.QtWidgets import QApplication, QMenu, QToolButton
 
 from core import annotations
 from core.annotations import (COLORS, DEFAULT_COLOR, DEFAULT_TEXT_COLOR, DEFAULT_TEXT_SIZE, TEXT_COLORS,
@@ -123,7 +123,8 @@ class AnnotateMixin:
         self.a_hand = self._act(tr("act.hand"), self.set_hand_tool, checkable=True)
         self.a_hand.setIcon(hand_icon())
         self.a_copy = self._act(tr("act.copy"), self.copy_selection, "Ctrl+C")
-        self.doc_actions += [self.a_select, self.a_hand, self.a_copy]
+        self.a_select_all = self._act(tr("act.select_all"), self.select_all, "Ctrl+A")
+        self.doc_actions += [self.a_select, self.a_hand, self.a_copy, self.a_select_all]
         name = self.settings.highlight_color()
         self.highlight_color = name if name in COLORS else DEFAULT_COLOR
         self.a_highlight = self._act(tr("act.highlight"), self.set_highlighter, "Ctrl+H",
@@ -179,6 +180,7 @@ class AnnotateMixin:
             lambda page, a, b, v=view: v is self.view and self._text_click(page, a, b))
         view.contextRequested.connect(
             lambda page, pt, gpos, v=view: v is self.view and self._page_context(page, pt, gpos))
+        view.pressed.connect(lambda: setattr(self, "_thumbs_last", False))
         self._apply_tool(view)
 
     # --- Tool and color ---
@@ -221,6 +223,23 @@ class AnnotateMixin:
 
     def set_text_tool(self, on: bool) -> None:
         self._set_tool(TOOL_TEXT if on else TOOL_SELECT)
+
+    def select_all(self) -> None:
+        """Ctrl+A: every page in the thumbnail panel when it was clicked last (a thumbnail click hands the focus
+        to the page view, so the arrow keys keep scrolling: _thumbs_last remembers it) or has the focus; else all
+        the text of the document (switching to the select tool). A focused line edit keeps its own Ctrl+A."""
+        view = self.view
+        if view is None:
+            return
+        focus = QApplication.focusWidget()
+        on_thumbs = not self.dock.isHidden() and self.side_tabs.currentWidget() is self.thumbs
+        if on_thumbs and (self._thumbs_last or (focus is not None and self.thumbs.isAncestorOf(focus))
+                          or focus is self.thumbs):
+            self.thumbs.selectAll()
+            return
+        if view.tool() != TOOL_SELECT:
+            self._set_tool(TOOL_SELECT)
+        view.select_all()
 
     def copy_selection(self) -> bool:
         view = self.view

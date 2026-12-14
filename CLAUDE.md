@@ -286,7 +286,12 @@ tests/                  unittest
 - Target pages: the thumbnail selection if the thumbnail panel is visible, otherwise the current page. Modified tabs show ` *` in
   the title; closing asks via `confirm_save()` (tests replace this method and `ask_save_path()`); its box
   (`save_question()`) relabels Qt's Save/Discard/Cancel as Windows' usual Save / Don't Save / Cancel (`btn.*` keys).
-- Shortcuts: F5 slideshow, F11 full screen, Ctrl+P print, Ctrl+H highlighter, Ctrl+T text, Ctrl+R/Ctrl+L rotate, Delete delete, Ctrl+Shift+↑/↓ move, Ctrl+Z/Ctrl+Y, Ctrl+S/Ctrl+Shift+S.
+- Select All (session 15, Edit menu, Ctrl+A, `AnnotateMixin.select_all`): after a click in the thumbnail panel it selects
+  every page (a thumbnail click hands the focus to the page view so arrow keys keep scrolling, so focus alone
+  can't tell: `_thumbs_last` is set by `_go_from_panel(thumbs=True)` and cleared by `PageView.pressed`); otherwise it switches to the select tool and `PageView.select_all()` sets `_all` (page -> display
+  rects from `PdfDocument.all_text_rects()`, filled lazily while painting the pages in view); Copy then takes
+  `page_text()` of every page. A click, drag, tool change or document change clears it.
+- Shortcuts: Ctrl+A select all, F5 slideshow, F11 full screen, Ctrl+P print, Ctrl+H highlighter, Ctrl+T text, Ctrl+R/Ctrl+L rotate, Delete delete, Ctrl+Shift+↑/↓ move, Ctrl+Z/Ctrl+Y, Ctrl+S/Ctrl+Shift+S.
 - i18n: **every UI string goes through `tr("key")`** (`core/i18n.py`). Add new strings to both `KO` and `EN` with the same key
   (`tests/test_i18n.py` checks keys and {placeholders} match). **Why not .ts/.qm**: it needs build tools such as lrelease,
   and core's (Qt-free) ValueError messages must be translated the same way — which is also why the module lives in core.

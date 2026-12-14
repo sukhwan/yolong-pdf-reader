@@ -474,6 +474,15 @@ class PdfDocument:
         a, b = self._to_source(ref, (a, b))
         return annotations.select_rects(self._page_words(ref), a, b)
 
+    def all_text_rects(self, index: int) -> list[tuple[float, float, float, float]]:
+        """Display line rectangles of all the text on page index (Edit > Select All)."""
+        ref = self.pages[index]
+        chars = [] if ref.blank else self._page_words(ref)
+        if not chars:
+            return []
+        mid = lambda c: ((c[0] + c[2]) / 2, (c[1] + c[3]) / 2)
+        return self.display_rects(index, annotations.select_rects(chars, mid(chars[0]), mid(chars[-1])))
+
     def selected_text(self, index: int, a, b) -> str:
         """Text selected by dragging from a to b (display points) on page index ("" if none)."""
         ref = self.pages[index]

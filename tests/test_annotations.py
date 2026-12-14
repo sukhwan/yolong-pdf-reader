@@ -273,6 +273,43 @@ class WindowHighlightTest(test_editing.EditingTest):
         w.set_hand_tool(False)
         self.assertEqual(self.view.tool(), "select")
 
+    def test_select_all(self):
+        """Ctrl+A: all the text of the document on the page view (back to the select tool), every page in the
+        thumbnail panel when it has the focus."""
+        from PySide6.QtWidgets import QApplication
+        w = self.win
+        w.set_hand_tool(True)
+        w.view.setFocus()
+        w.select_all()
+        self.assertEqual(self.view.tool(), "select")
+        text = self.view.selected_text()
+        for i in range(self.doc.page_count):
+            self.assertIn(self.doc.page_text(i).strip(), text)
+        self.view.grab()                             # paints the selection of the pages in view
+        self.assertTrue(self.view._all)
+        self.assertTrue(w.copy_selection())
+        self.assertEqual(QApplication.clipboard().text(), text)
+        self.drag(0)                                 # a new drag replaces it
+        self.assertEqual(self.view.selected_text(), "marker")
+        w.dock.show()
+        w.side_tabs.setCurrentWidget(w.thumbs)
+        w.thumbs.setFocus()
+        w.activateWindow()
+        pump(0.05)
+        self.assertIs(QApplication.focusWidget(), w.thumbs)
+        w.select_all()
+        self.assertEqual(w.thumbs.selected_pages(), list(range(self.doc.page_count)))
+        self.assertEqual(self.view.selected_text(), "marker")   # the page view's selection is untouched
+        w.thumbs.select_pages([1])
+        w.thumbs.pageRequested.emit(1)               # a thumbnail click: the page view gets the focus
+        self.assertIsNot(QApplication.focusWidget(), w.thumbs)
+        w.select_all()                               # still means the thumbnails
+        self.assertEqual(w.thumbs.selected_pages(), list(range(self.doc.page_count)))
+        send_mouse(self.view, QEvent.Type.MouseButtonPress, QPointF(5, 5))    # back on the page
+        send_mouse(self.view, QEvent.Type.MouseButtonRelease, QPointF(5, 5))
+        w.select_all()
+        self.assertIsNotNone(self.view._all)
+
     def test_toolbar_buttons_show_drawn_icons(self):
         """The highlighter and text buttons show a drawn icon (not a bare color square); the name is the tooltip."""
         from PySide6.QtCore import Qt

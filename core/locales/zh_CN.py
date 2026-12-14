@@ -55,6 +55,7 @@ STRINGS = {
     "btn.dont_save": "不保存",
     "act.undo": "撤销(&U)",
     "act.copy": "复制(&C)",
+    "act.select_all": "全选(&A)",
     "act.select": "选择文本(&S)",
     "act.hand": "手形工具(&A)",
     "status.copied": "已复制所选文本",

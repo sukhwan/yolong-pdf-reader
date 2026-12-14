@@ -55,6 +55,7 @@ STRINGS = {
     "btn.dont_save": "Nicht speichern",
     "act.undo": "&Rückgängig",
     "act.copy": "&Kopieren",
+    "act.select_all": "&Alles auswählen",
     "act.select": "Text &auswählen",
     "act.hand": "&Hand-Werkzeug",
     "status.copied": "Ausgewählter Text kopiert",

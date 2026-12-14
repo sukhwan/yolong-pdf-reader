@@ -55,6 +55,7 @@ STRINGS = {
     "btn.dont_save": "Не сохранять",
     "act.undo": "&Отменить",
     "act.copy": "&Копировать",
+    "act.select_all": "Выделить &всё",
     "act.select": "&Выделение текста",
     "act.hand": "&Рука",
     "status.copied": "Выделенный текст скопирован",
