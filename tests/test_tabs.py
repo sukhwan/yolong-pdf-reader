@@ -299,7 +299,7 @@ class TabsTest(unittest.TestCase):
 
     def test_thumbnail_size(self):
         from PySide6.QtCore import QPoint, QPointF, Qt
-        from PySide6.QtGui import QWheelEvent
+        from PySide6.QtGui import QImage, QWheelEvent
         from ui.thumbnail_panel import THUMB_H, THUMB_SIZES
         w = self.win
         w.dock.setVisible(True)
@@ -315,10 +315,12 @@ class TabsTest(unittest.TestCase):
                              Qt.ScrollPhase.NoScrollPhase, False)
             t.wheelEvent(ev)
 
-        wheel(120)                                           # Ctrl+wheel up: one size bigger
+        wheel(60)                                            # half a notch (high-resolution wheel): no step yet
+        self.assertEqual(t.thumb_size(), THUMB_H)
+        wheel(60)                                            # Ctrl+wheel up, a whole notch: one size bigger
         self.assertEqual(t.thumb_size(), 200)
         self.assertEqual(t.iconSize().height(), 200)
-        pump(0.05)
+        pump(0.3)                                            # once the wheel stops
         self.assertGreater(w.dock.width(), before)           # the panel widens to fit
         deadline = time.monotonic() + 5                      # visible thumbnails are rendered again, bigger
         while time.monotonic() < deadline:
@@ -327,6 +329,12 @@ class TabsTest(unittest.TestCase):
             if pm.height() / pm.devicePixelRatio() > 160:
                 break
         self.assertGreater(pm.height() / pm.devicePixelRatio(), 160)
+        wheel(120)                                           # the image is scaled at once, before its render
+        pm = t.item(0).icon().pixmap(t.item(0).icon().availableSizes()[0])
+        self.assertGreater(pm.height() / pm.devicePixelRatio(), 230)
+        img = QImage(10, 10, QImage.Format.Format_RGB888)
+        t._on_rendered(w.worker.gen(), "thumb", 0, 200, img)   # a render of the previous size: ignored
+        self.assertNotIn(0, t._loaded)
         for _ in range(10):
             wheel(-120)
         self.assertEqual(t.thumb_size(), THUMB_SIZES[0])     # stops at the smallest

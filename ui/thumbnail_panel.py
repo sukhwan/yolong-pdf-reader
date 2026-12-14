@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 
-from PySide6.QtCore import QItemSelectionModel, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QItemSelectionModel, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QListView, QListWidget, QListWidgetItem,
                                QMenu, QStyle, QStyledItemDelegate, QStyleOptionViewItem)
@@ -31,6 +31,14 @@ class _Framed(QStyledItemDelegate):
     hover background) and, when selected, a thick blue border on a light blue cell (the style's own selection
     color is a faint gray once the list loses focus, so several selected pages were hard to see). The border
     hugs the page image, whose size depends on the page's shape. The page itself is never covered."""
+
+    def sizeHint(self, option, index):
+        """As wide as the panel, so IconMode centers each thumbnail (and its number) instead of keeping it
+        at the left edge."""
+        size = super().sizeHint(option, index)
+        view = self.parent()
+        width = view.viewport().width() - 2 * view.spacing() if view is not None else 0
+        return QSize(max(size.width(), width), size.height())
 
     def paint(self, painter, option, index):
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
@@ -91,6 +99,10 @@ class ThumbnailPanel(QListWidget):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._placeholder = QIcon(self._blank())
         self._timer = QTimer(self, singleShot=True, interval=50, timeout=self._request_visible)
+        self._wheel = 0                 # Ctrl+wheel units not yet turned into a size step
+        # the panel width follows the size once the wheel stops: resizing the dock re-lays out the whole window
+        self._width_timer = QTimer(self, singleShot=True, interval=150,
+                                   timeout=lambda: self.widthWanted.emit(self._tw() + 60))
         self.verticalScrollBar().valueChanged.connect(lambda _: self._timer.start())
         self.itemClicked.connect(lambda it: self.pageRequested.emit(self.row(it)))
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -161,23 +173,49 @@ class ThumbnailPanel(QListWidget):
         if height == self._th:
             return
         cur = self.currentRow()
+        factor = height / self._th
         self._th = height
         self.setIconSize(QSize(self._tw(), self._th))
+        old_blank = self._placeholder.cacheKey()
         self._placeholder = QIcon(self._blank(self._th))
+        # Show the images near the view scaled to the new size at once (like the page view's zoom), so a
+        # thumbnail doesn't shrink or jump until its new render arrives (a QIcon never scales a pixmap up).
+        # Also images that were only scaled by an earlier quick step; the rest become placeholders (memory).
+        vis = self.visible_range()
+        near = range(max(0, vis.start - 10), vis.stop + 10) if vis else range(0)
         for p in range(self.count()):
-            if p not in self._loaded:
-                self.item(p).setIcon(self._placeholder)
+            it = self.item(p)
+            ic = it.icon()
+            if ic.cacheKey() == old_blank:
+                it.setIcon(self._placeholder)
+                continue
+            sizes = ic.availableSizes()
+            if p in near and sizes:
+                pm = ic.pixmap(sizes[0])
+                scaled = pm.scaled(max(1, round(pm.width() * factor)), max(1, round(pm.height() * factor)),
+                                   Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                scaled.setDevicePixelRatio(pm.devicePixelRatio())
+                it.setIcon(QIcon(scaled))
+            else:
+                it.setIcon(self._placeholder)
         self._loaded.clear()            # every thumbnail is re-rendered at the new size when it is shown
         if cur >= 0:
             self.scrollToItem(self.item(cur))
-        self.widthWanted.emit(self._tw() + 60)
+        self._width_timer.start()
         self._timer.start()
 
     def wheelEvent(self, event) -> None:
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            # one size step per wheel notch (120): high-resolution wheels and touchpads send many small
+            # deltas, and each one was a whole step, so one notch jumped several sizes
             dy = event.angleDelta().y()
-            if dy:
-                self.step_size(1 if dy > 0 else -1)
+            if dy and (dy > 0) != (self._wheel > 0):
+                self._wheel = 0             # direction changed: start counting again
+            self._wheel += dy
+            while abs(self._wheel) >= 120:
+                step = 1 if self._wheel > 0 else -1
+                self._wheel -= 120 * step
+                self.step_size(step)
             event.accept()
             return
         super().wheelEvent(event)
@@ -337,11 +375,13 @@ class ThumbnailPanel(QListWidget):
                 self._loaded.move_to_end(p)
                 continue
             w, h = self._sizes[p]
-            items.append((p, min(self._tw() / w, self._th / h) * dpr, 0))
+            # key = thumbnail height: a render of an earlier size is neither mistaken for this request by the
+            # worker nor accepted by _on_rendered
+            items.append((p, min(self._tw() / w, self._th / h) * dpr, self._th))
         self._worker.request("thumb", items)
 
     def _on_rendered(self, gen, kind, page, key, img) -> None:
-        if kind != "thumb" or gen != self._worker.gen() or page >= self.count():
+        if kind != "thumb" or gen != self._worker.gen() or page >= self.count() or key != self._th:
             return
         img.setDevicePixelRatio(self.devicePixelRatioF())
         self.item(page).setIcon(QIcon(QPixmap.fromImage(img)))
@@ -358,3 +398,10 @@ class ThumbnailPanel(QListWidget):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._timer.start()
+
+    def viewportEvent(self, event) -> bool:
+        # the item width follows the viewport (_Framed.sizeHint), which also changes without the panel
+        # resizing (scroll bar shown/hidden, screen scale): lay the items out again to stay centered
+        if event.type() == QEvent.Type.Resize and event.size().width() != event.oldSize().width():
+            QTimer.singleShot(0, self.doItemsLayout)
+        return super().viewportEvent(event)

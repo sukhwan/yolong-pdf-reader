@@ -394,6 +394,17 @@ tests/                  unittest
   uses the default 150 (the user's choice). `set_thumb_size()` keeps rendered icons until the visible ones are
   rendered again at the new size, scales the loaded-thumbnail cap by area (same memory), and emits `widthWanted`
   so the window widens/narrows the dock (`resizeDocks`). Still one column (no grid when the panel is wide).
+  Smooth zoom (session 15): `set_thumb_size()` replaces the images of the visible pages ±10 at once with copies
+  scaled to the new size (the rest become placeholders), so nothing shrinks or blanks until the new render
+  arrives (before: the old, smaller image or a blank page showed for a moment at every Ctrl+wheel notch).
+  Thumbnail requests carry the height as the worker `key`: a render for an earlier size is ignored by
+  `_on_rendered`, and the worker doesn't mistake the new request for the page it is still rendering.
+  Ctrl+wheel adds up `angleDelta` (`_wheel`) and takes one step per 120 units: high-resolution wheels and
+  touchpads send many small deltas, and each was a whole step (one notch jumped to the smallest size).
+  `widthWanted` is emitted 150 ms after the last step (`_width_timer`), so a burst resizes the dock (and so
+  re-lays out the whole window) once.
+  Centered (session 15): `_Framed.sizeHint` makes each item as wide as the viewport, and a viewport width change
+  (also a scroll bar showing/hiding) lays the items out again.
 
 - Watermark (session 14): Page > Watermark... / Remove Watermark. `Watermark(center, text, size, color, opacity,
   angle, rotate)` in `PageRef.annots`, at most one per page (adding replaces the unsaved one), so it follows page
