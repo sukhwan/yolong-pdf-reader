@@ -16,6 +16,8 @@ Design: "layout -> request only visible pages -> background render -> LRU cache"
 - Select and hand tools (session 12.5): TOOL_SELECT (the default) drags a text selection that stays on screen
   until the next click; selected_text()/copy_selection() give its text (Ctrl+C). TOOL_HAND drags the page around.
 - Capture tool (session 18): TOOL_CAPTURE drags a rectangle on one page, captureRequested(page, start, end).
+- Pen (session 19): TOOL_PEN collects the points of a drag (_stroke) and emits inkRequested(page, points). Finished
+  strokes stay in _fresh and are drawn over the old page image until the new render arrives, so nothing flickers.
 - Links (session 19): with the select and hand tools a link shows a pointing hand and a tooltip; a click (press and
   release without moving) emits linkClicked(page, link), a drag from a link selects text or pans as usual.
 - Single-page view: only one page is laid out, but the vertical scroll bar covers the whole document (SingleScroll).
@@ -24,6 +26,7 @@ Design: "layout -> request only visible pages -> background render -> LRU cache"
 from __future__ import annotations
 
 import html
+import math
 import time
 from collections import OrderedDict
 
@@ -50,6 +53,8 @@ HIT = QColor(255, 220, 0, 90)          # search match
 HIT_CUR = QColor(255, 120, 0, 130)     # current match
 TOOL_SELECT, TOOL_HAND, TOOL_HIGHLIGHT, TOOL_TEXT = "select", "hand", "highlight", "text"
 TOOL_CAPTURE = "capture"
+TOOL_PEN = "pen"
+PEN_STEP = 3       # pixels between the points kept of a pen stroke (closer ones only follow the pixel grid)
 LINK_TOOLS = (TOOL_SELECT, TOOL_HAND)
 CLICK_MOVE = 4     # pixels: moving further than this from the press is a drag, not a click on a link
 CAPTURE = QColor(0, 120, 215)
@@ -130,6 +135,7 @@ class PageView(QAbstractScrollArea):
     pageChanged = Signal(int)      # from 0
     zoomChanged = Signal(float)    # 1.0 = 100%
     fitModeChanged = Signal(str)
+    inkRequested = Signal(int, object)                # page, points of a pen stroke (display points)
     highlightRequested = Signal(int, object, object)   # page, drag start, drag end (display points)
     textRequested = Signal(int, object, object)        # page, press, release (display points)
     captureRequested = Signal(int, object, object)     # page, drag start, drag end (display points)
@@ -172,6 +178,10 @@ class PageView(QAbstractScrollArea):
         self._drag = None          # (page, start point) while dragging with the highlighter
         self._preview: list[tuple[float, float, float, float]] = []   # display rects of the drag selection
         self._note_start = self._note_box = None   # text tool: display box of the dragged note, moved box
+        self._tool_width = 1.0     # pen width (points)
+        self._tool_cursor = None   # the tool's own cursor (pen), None = a standard shape
+        self._stroke: list[tuple[float, float]] = []    # pen stroke being drawn on page _drag[0]
+        self._fresh: dict[int, list] = {}     # page -> [(points, color, width)] strokes its image doesn't show yet
         self._stale: dict[int, QImage] = {}   # page -> outdated image shown until the new render arrives
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
@@ -191,6 +201,7 @@ class PageView(QAbstractScrollArea):
         self._page = self._offset = 0
         self._cache.clear()
         self._stale.clear()
+        self._fresh.clear()
         self._wanted = []
         self._rebuild_rows()
         self._apply_fit()
@@ -214,6 +225,7 @@ class PageView(QAbstractScrollArea):
         self._cancel_drag()
         self._cache.clear()
         self._stale.clear()
+        self._fresh.clear()
         self._wanted = []
         self._page = max(0, min(self._page if page is None else page, self.page_count() - 1))
         self._rebuild_rows()
@@ -224,6 +236,7 @@ class PageView(QAbstractScrollArea):
         """The content of pages changed but not their size (annotations): re-render, keep showing the old image meanwhile."""
         zkey = self._zoom_key()
         for p in pages:
+            self._fresh.pop(p, None)
             old = self._cache.get((p, zkey)) or self._cache.best(p)
             self._cache.drop_page(p)
             if old is not None:
@@ -233,7 +246,7 @@ class PageView(QAbstractScrollArea):
     def _cancel_drag(self) -> None:
         """Forget a text/note drag in progress (its page changed or left the layout)."""
         self._drag, self._preview, self._note_box, self._note_start = None, [], None, None
-        self._link_press = None
+        self._stroke, self._link_press = [], None
 
     def set_night(self, on: bool) -> None:
         self._night = bool(on)
@@ -242,19 +255,25 @@ class PageView(QAbstractScrollArea):
     def night(self) -> bool:
         return self._night
 
-    def set_tool(self, tool: str, color: QColor | None = None) -> None:
+    def set_tool(self, tool: str, color: QColor | None = None, width: float = 1.0, cursor=None) -> None:
+        """cursor: a QCursor to use instead of the tool's usual shape."""
+        self._tool_cursor = cursor
         self._tool = tool
         if color is not None:
             self._tool_color = QColor(color)
-        self._drag, self._preview, self._note_box = None, [], None
+        self._tool_width = width
+        self._cancel_drag()
         self._selection = self._pan = self._all = self._link_press = None
         self._set_tool_cursor()
         self.viewport().update()
 
     def _set_tool_cursor(self) -> None:
+        if self._tool_cursor is not None:
+            self.viewport().setCursor(self._tool_cursor)
+            return
         shape = {TOOL_SELECT: Qt.CursorShape.IBeamCursor, TOOL_HAND: Qt.CursorShape.OpenHandCursor,
                  TOOL_HIGHLIGHT: Qt.CursorShape.IBeamCursor, TOOL_TEXT: Qt.CursorShape.CrossCursor,
-                 TOOL_CAPTURE: Qt.CursorShape.CrossCursor}
+                 TOOL_CAPTURE: Qt.CursorShape.CrossCursor, TOOL_PEN: Qt.CursorShape.CrossCursor}
         self.viewport().setCursor(shape.get(self._tool, Qt.CursorShape.ArrowCursor))
 
     def link_at(self, pos: QPointF):
@@ -711,6 +730,7 @@ class PageView(QAbstractScrollArea):
         img.setDevicePixelRatio(self.devicePixelRatioF())
         self._cache.put((page, key), img)
         self._stale.pop(page, None)
+        self._fresh.pop(page, None)
         if key == self._zoom_key():
             self.viewport().update()
 
@@ -747,6 +767,7 @@ class PageView(QAbstractScrollArea):
                 p.drawImage(rect, img, QRectF(img.rect()))
             else:
                 p.fillRect(rect, Qt.GlobalColor.white)
+            self._paint_strokes(p, index, rect)
             if self._night:
                 p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Difference)
                 p.fillRect(rect, NIGHT)
@@ -801,6 +822,41 @@ class PageView(QAbstractScrollArea):
                 p.fillRect(self._match_rect(index, rect).translated(-sx, -sy),
                            HIT_CUR if is_cur else HIT)
 
+    def _paint_strokes(self, p: QPainter, index: int, rect: QRectF) -> None:
+        """The pen stroke being drawn and those the page's image doesn't show yet (before night mode inverts)."""
+        strokes = list(self._fresh.get(index, ()))
+        if self._stroke and self._drag and self._drag[0] == index:
+            strokes.append((self._stroke, self._tool_color, self._tool_width))
+        if not strokes:
+            return
+        s = rect.width() / self._sizes[index][0]
+        p.save()
+        p.setClipRect(rect)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for points, color, width in strokes:
+            p.setPen(QPen(color, width * s, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                          Qt.PenJoinStyle.RoundJoin))
+            line = [QPointF(rect.x() + x * s, rect.y() + y * s) for x, y in points]
+            p.drawPolyline(line) if len(line) > 1 else p.drawPoint(line[0])
+        p.restore()
+
+    def _extend_stroke(self, page: int, pt) -> None:
+        """Follow the mouse: the last point moves along until it is PEN_STEP away from the one before."""
+        s = self._lay().rects[page][2] / self._sizes[page][0]
+        line = self._stroke
+        if len(line) > 1 and math.hypot(pt[0] - line[-2][0], pt[1] - line[-2][1]) * s < PEN_STEP:
+            line[-1] = pt
+        elif pt != line[-1]:
+            line.append(pt)
+
+    def _finish_stroke(self, page: int) -> None:
+        stroke = (self._stroke, QColor(self._tool_color), self._tool_width)
+        waiting = self._fresh.get(page, [])
+        self._cancel_drag()
+        self.inkRequested.emit(page, stroke[0])        # the window adds it -> invalidate_pages()
+        self._fresh[page] = waiting + [stroke]
+        self.viewport().update()
+
     def mousePressEvent(self, event) -> None:
         self.pressed.emit()
         left = event.button() == Qt.MouseButton.LeftButton
@@ -814,10 +870,13 @@ class PageView(QAbstractScrollArea):
         if self._tool == TOOL_SELECT and left and (self._selection is not None or self._all is not None):
             self._selection = self._all = None
             self.viewport().update()
-        if self._tool in (TOOL_SELECT, TOOL_HIGHLIGHT, TOOL_TEXT, TOOL_CAPTURE) and left and self._doc:
+        if self._tool in (TOOL_SELECT, TOOL_HIGHLIGHT, TOOL_TEXT, TOOL_CAPTURE, TOOL_PEN) and left and self._doc:
             hit = self.page_at(event.position())
             if hit is not None:
                 self._drag, self._preview, self._note_box = hit, [], None
+                if self._tool == TOOL_PEN:
+                    self._stroke = [hit[1]]
+                    self.viewport().update()
                 if self._tool == TOOL_TEXT:
                     k = self._doc.annot_at(*hit)
                     if k >= 0 and self._doc.is_note(hit[0], k):
@@ -848,7 +907,9 @@ class PageView(QAbstractScrollArea):
                 event.accept()
                 return
             b = hit[1]
-            if self._tool == TOOL_CAPTURE:
+            if self._tool == TOOL_PEN:
+                self._extend_stroke(page, b)
+            elif self._tool == TOOL_CAPTURE:
                 self._note_box = (min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1]))
             elif self._tool == TOOL_TEXT:
                 r = self._note_start
@@ -897,6 +958,14 @@ class PageView(QAbstractScrollArea):
         if self._drag is not None and event.button() == Qt.MouseButton.LeftButton:
             page, a = self._drag
             hit = self.page_at(event.position(), page)
+            if self._stroke:
+                if hit is not None:
+                    self._extend_stroke(page, hit[1])
+                    self._finish_stroke(page)
+                else:
+                    self._cancel_drag()
+                event.accept()
+                return
             preview = self._preview
             self._cancel_drag()
             self.viewport().update()

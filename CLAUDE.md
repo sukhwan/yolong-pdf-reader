@@ -620,6 +620,12 @@ tests/                  unittest
   sets and shows the one that fits: `COLORS` for highlights, `LINE_COLORS` for lines (own setting). `Highlight.turns` = the
   text's direction per rect (`line_turns()`), because the line must run along the text's lower edge, which on a page with
   /Rotate is another side of the rect in unrotated coordinates.
+- Pen (session 19): `TOOL_PEN`, toolbar button after the highlighter (4 colors, 3 widths, remembered). One drag = one
+  `Ink(points, color, width)` in `PageRef.annots` = one undo step, saved as a real Ink annotation; a click makes a dot.
+  PageView keeps a point every `PEN_STEP` pixels and `make_ink()` rounds the corners (Chaikin) and drops needless points.
+  `PageView._fresh` draws finished strokes over the old page image until the new render arrives: no flicker while
+  writing. Hit tests follow the line (`Ink.contains`, `_ink_boxes` for Ink annotations of the file), so a click inside a
+  drawn circle doesn't hit it.
 
 ## Known bugs / fixes (session 13)
 - Render worker: `set_document()` clears `_current`; otherwise a page being rendered for the old generation
@@ -676,3 +682,4 @@ tests/                  unittest
 | 19.1 | Links on a page: click to go to the target, web/mail addresses after a question | ✅ Done |
 | 19.2 | Warning before saving an electronically signed PDF | ✅ Done |
 | 19.3 | Underline and strikeout (next to the highlighter) | ✅ Done |
+| 19.4 | Pen: free drawing with color and width | ✅ Done |

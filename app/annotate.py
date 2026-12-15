@@ -6,6 +6,7 @@ Annotation edits use a light refresh (_after_annot): bump the worker generation 
 keeping the scroll position (the full _after_edit would jump to the page top and rebuild every panel).
 Underline and strikeout (session 19) are the same tool with another kind (mark_kind): the toolbar button shows
 the last kind used, its drop-down menu offers the three kinds and the colors that fit the kind.
+Pen (session 19): every drag is one stroke (core.annotations.Ink), with its own color and width.
 Text tool: a click on empty space asks for a new note (ask_note_text, replaced in tests), a click on a note edits
 it, a drag that starts on a note moves it. The two tools are exclusive.
 Annotations already in the file (session 8.5): right-click offers delete and, for markup/shapes, a new color.
@@ -15,16 +16,17 @@ is unchecked). Edit > Copy (Ctrl+C) copies the current tab's text selection.
 from __future__ import annotations
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QTransform
+from PySide6.QtGui import QColor, QCursor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import QApplication, QMenu, QToolButton
 
 from core import annotations
-from core.annotations import (COLORS, DEFAULT_COLOR, DEFAULT_TEXT_COLOR, DEFAULT_TEXT_SIZE, HIGHLIGHT,
-                              LINE_TYPES, MARK_KINDS, STRIKEOUT, TEXT_COLORS, UNDERLINE, AnnotCmd)
+from core.annotations import (COLORS, DEFAULT_COLOR, DEFAULT_PEN_WIDTH, DEFAULT_TEXT_COLOR, DEFAULT_TEXT_SIZE,
+                              HIGHLIGHT, LINE_TYPES, MARK_KINDS, PEN_WIDTHS, STRIKEOUT, TEXT_COLORS, UNDERLINE,
+                              AnnotCmd)
 from core.i18n import tr
-from ui.page_view import TOOL_CAPTURE, TOOL_HAND, TOOL_HIGHLIGHT, TOOL_SELECT, TOOL_TEXT
+from ui.page_view import TOOL_CAPTURE, TOOL_HAND, TOOL_HIGHLIGHT, TOOL_PEN, TOOL_SELECT, TOOL_TEXT
 
-LINE_COLORS = {k: TEXT_COLORS[k] for k in ("red", "blue", "green", "black")}    # underline and strikeout
+LINE_COLORS = {k: TEXT_COLORS[k] for k in ("red", "blue", "green", "black")}    # underline, strikeout and pen
 MOVE_MIN = 2.0     # a text-tool drag shorter than this (points) is a click
 
 
@@ -118,6 +120,63 @@ def text_icon(rgb) -> QIcon:
     return QIcon(pm)
 
 
+def _draw_pencil(p, x: float, y: float, rgb, halo: bool = False) -> None:
+    """A slanted pencil of the given color with its tip at (x, y); halo = white rim, to be seen on dark pages."""
+    p.save()
+    p.translate(x, y)
+    p.rotate(40)
+    body = QPainterPath()
+    body.addRect(QRectF(-3.5, -25, 7, 18))
+    tip = QPainterPath()
+    for i, (tx, ty) in enumerate(((-3.5, -7), (3.5, -7), (0, 0))):
+        tip.moveTo(tx, ty) if i == 0 else tip.lineTo(tx, ty)
+    tip.closeSubpath()
+    if halo:
+        p.setPen(QPen(QColor("white"), 3.5))
+        p.drawPath(body)
+        p.drawPath(tip)
+    p.fillPath(body, qcolor(rgb))
+    p.fillPath(tip, QColor("#f0d9b5"))
+    p.setPen(QPen(QColor("#333333"), 1.2))
+    p.drawPath(body)
+    p.drawPath(tip)
+    p.restore()
+
+
+def pen_cursor(rgb, ratio: float = 1.0) -> QCursor:
+    """Mouse cursor of the pen: the pencil in the current color, drawing at its tip. ratio = the screen's scaling."""
+    pm = QPixmap(round(32 * ratio), round(32 * ratio))
+    pm.setDevicePixelRatio(ratio)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    _draw_pencil(p, 4, 28, rgb, halo=True)
+    p.end()
+    return QCursor(pm, 4, 28)
+
+
+def pen_icon(rgb) -> QIcon:
+    """Toolbar icon of the pen: a slanted pencil that has drawn a curve in the current color."""
+    pm, p = _canvas()
+    curve = QPainterPath()
+    curve.moveTo(3, 24)
+    curve.cubicTo(8, 16, 11, 33, 17, 25)
+    p.setPen(QPen(qcolor(rgb), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.drawPath(curve)
+    _draw_pencil(p, 17, 25, rgb)
+    p.end()
+    return QIcon(pm)
+
+
+def width_icon(width: float) -> QIcon:
+    """Menu icon of a pen width: a line that thick."""
+    pm, p = _canvas()
+    p.setPen(QPen(QColor("#555555"), 1.5 * width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.drawLine(6, 16, 26, 16)
+    p.end()
+    return QIcon(pm)
+
+
 def line_icon(kind: str, rgb) -> QIcon:
     """Toolbar icon of underline ("U") and strikeout ("S"): a gray letter with a line of the current color."""
     pm, p = _canvas()
@@ -177,6 +236,7 @@ class AnnotateMixin:
         self.mark_menu.addActions(self.color_menu.actions())
         self._show_color()
         self.doc_actions += [self.a_highlight, *self.mark_actions.values()]
+        self._build_pen_actions()
         name = self.settings.text_color()
         self.text_color = name if name in TEXT_COLORS else DEFAULT_TEXT_COLOR
         self.a_text = self._act(tr("act.text"), self.set_text_tool, "Ctrl+T", checkable=True)
@@ -190,6 +250,25 @@ class AnnotateMixin:
         self._show_text_color()
         self.doc_actions.append(self.a_text)
 
+    def _build_pen_actions(self):
+        color, width = self.settings.pen()
+        self.pen_color = color if color in LINE_COLORS else "blue"
+        self.pen_width = width if width in PEN_WIDTHS else DEFAULT_PEN_WIDTH
+        self.a_pen = self._act(tr("act.pen"), self.set_pen_tool, checkable=True)
+        self.pen_menu = QMenu(tr("menu.pen"), self)          # drop-down of the button, submenu elsewhere
+        self.pen_color_actions, self.pen_width_actions = {}, {}
+        for key, rgb in LINE_COLORS.items():
+            a = self.pen_color_actions[key] = self.pen_menu.addAction(swatch(rgb), tr(f"color.{key}"))
+            a.triggered.connect(lambda _=False, k=key: self.set_pen(color=k))
+        self.pen_menu.addSeparator()
+        for key, width in PEN_WIDTHS.items():
+            a = self.pen_width_actions[key] = self.pen_menu.addAction(width_icon(width), tr(f"width.{key}"))
+            a.triggered.connect(lambda _=False, k=key: self.set_pen(width=k))
+        for a in (*self.pen_color_actions.values(), *self.pen_width_actions.values()):
+            a.setCheckable(True)
+        self._show_pen()
+        self.doc_actions.append(self.a_pen)
+
     def _build_annot_menu(self, mb):
         m = mb.addMenu(tr("menu.annotate"))
         m.addAction(self.a_select)
@@ -198,6 +277,9 @@ class AnnotateMixin:
         m.addActions(list(self.mark_actions.values()))
         m.addMenu(self.color_menu)
         m.addSeparator()
+        m.addAction(self.a_pen)
+        m.addMenu(self.pen_menu)
+        m.addSeparator()
         m.addAction(self.a_text)
         m.addMenu(self.text_color_menu)
 
@@ -205,7 +287,8 @@ class AnnotateMixin:
         tb.addSeparator()
         tb.addAction(self.a_select)
         tb.addAction(self.a_hand)
-        for act, menu in ((self.a_highlight, self.mark_menu), (self.a_text, self.text_color_menu)):
+        for act, menu in ((self.a_highlight, self.mark_menu), (self.a_pen, self.pen_menu),
+                          (self.a_text, self.text_color_menu)):
             tb.addAction(act)
             btn = tb.widgetForAction(act)
             if isinstance(btn, QToolButton):
@@ -216,6 +299,7 @@ class AnnotateMixin:
     def _connect_annot(self, view):
         view.highlightRequested.connect(
             lambda page, a, b, v=view: v is self.view and self.add_highlight(page, a, b))
+        view.inkRequested.connect(lambda page, points, v=view: v is self.view and self.add_ink(page, points))
         view.textRequested.connect(
             lambda page, a, b, v=view: v is self.view and self._text_click(page, a, b))
         view.captureRequested.connect(
@@ -251,6 +335,13 @@ class AnnotateMixin:
                 a.setChecked(key == chosen)
                 a.setVisible(fits)
 
+    def _show_pen(self):
+        self.a_pen.setIcon(pen_icon(LINE_COLORS[self.pen_color]))
+        for key, a in self.pen_color_actions.items():
+            a.setChecked(key == self.pen_color)
+        for key, a in self.pen_width_actions.items():
+            a.setChecked(key == self.pen_width)
+
     def _show_text_color(self):
         self.a_text.setIcon(text_icon(TEXT_COLORS[self.text_color]))
         for key, a in self.text_color_actions.items():
@@ -258,13 +349,15 @@ class AnnotateMixin:
 
     def _tool_actions(self):
         return ((TOOL_SELECT, self.a_select), (TOOL_HAND, self.a_hand),
-                (TOOL_HIGHLIGHT, self.a_highlight), (TOOL_TEXT, self.a_text),
+                (TOOL_HIGHLIGHT, self.a_highlight), (TOOL_PEN, self.a_pen), (TOOL_TEXT, self.a_text),
                 (TOOL_CAPTURE, self.a_capture))
 
     def _apply_tool(self, view):
         tool = next((t for t, a in self._tool_actions() if a.isChecked()), TOOL_SELECT)
-        color = TEXT_COLORS[self.text_color] if tool == TOOL_TEXT else self._rgb()
-        view.set_tool(tool, qcolor(color))
+        color = {TOOL_TEXT: TEXT_COLORS[self.text_color], TOOL_PEN: LINE_COLORS[self.pen_color]}.get(
+            tool, self._rgb())
+        cursor = pen_cursor(color, self.devicePixelRatioF()) if tool == TOOL_PEN else None
+        view.set_tool(tool, qcolor(color), PEN_WIDTHS[self.pen_width], cursor)
 
     def _set_tool(self, tool: str) -> None:
         for t, a in self._tool_actions():
@@ -291,6 +384,16 @@ class AnnotateMixin:
     def set_highlighter(self, on: bool) -> None:
         """The toolbar button: the marking tool with the current kind."""
         self._set_tool(TOOL_HIGHLIGHT if on else TOOL_SELECT)
+
+    def set_pen_tool(self, on: bool = True) -> None:
+        self._set_tool(TOOL_PEN if on else TOOL_SELECT)
+
+    def set_pen(self, color: str | None = None, width: str | None = None) -> None:
+        """Choosing a color or width also turns the pen on."""
+        self.pen_color, self.pen_width = color or self.pen_color, width or self.pen_width
+        self.settings.set_pen(self.pen_color, self.pen_width)
+        self._show_pen()
+        self.set_pen_tool(True)
 
     def set_text_tool(self, on: bool) -> None:
         self._set_tool(TOOL_TEXT if on else TOOL_SELECT)
@@ -345,6 +448,14 @@ class AnnotateMixin:
         if view.document().add_highlight(page, a, b, self._rgb(), self.mark_kind) is None:
             self.statusBar().showMessage(tr("status.no_text"), 3000)
             return False
+        self._after_annot(view, page)
+        return True
+
+    def add_ink(self, page: int, points) -> bool:
+        view = self.view
+        if view is None:
+            return False
+        view.document().add_ink(page, points, LINE_COLORS[self.pen_color], PEN_WIDTHS[self.pen_width])
         self._after_annot(view, page)
         return True
 
@@ -546,6 +657,8 @@ class AnnotateMixin:
             m.addSeparator()
         m.addActions(list(self.mark_actions.values()))
         m.addMenu(self.color_menu)
+        m.addAction(self.a_pen)
+        m.addMenu(self.pen_menu)
         m.addAction(self.a_text)
         m.addMenu(self.text_color_menu)
         self._add_ai_context(m)

@@ -284,6 +284,15 @@ class Settings:
     def set_mark_kind(self, kind: str) -> None:
         self._s.setValue("annot/mark_kind", kind)
 
+    # --- Pen ---
+    def pen(self) -> tuple[str, str]:
+        """(color name, width name) of the pen."""
+        return str(self._s.value("annot/pen_color", "")), str(self._s.value("annot/pen_width", ""))
+
+    def set_pen(self, color: str, width: str) -> None:
+        self._s.setValue("annot/pen_color", color)
+        self._s.setValue("annot/pen_width", width)
+
     # --- Text notes ---
     def text_color(self) -> str:
         return str(self._s.value("annot/text_color", ""))

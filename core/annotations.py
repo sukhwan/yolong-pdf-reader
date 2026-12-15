@@ -20,6 +20,7 @@ page.annots(), which is the same in reopen() copies, after select() and after in
 """
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import NamedTuple
 
@@ -135,6 +136,77 @@ class Highlight(NamedTuple):
         return any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in self.rects)
 
 
+PEN = "pen"
+PEN_WIDTHS = {"thin": 1.0, "medium": 2.5, "thick": 5.0}      # points
+DEFAULT_PEN_WIDTH = "medium"
+INK_REACH = 4.0      # a click this close to a pen line hits it (points)
+
+
+class Ink(NamedTuple):
+    """One pen stroke (session 19), unrotated source page coordinates. A dot is two points next to each other."""
+    points: tuple[tuple[float, float], ...]
+    color: tuple[float, float, float]
+    width: float
+    kind: str = PEN
+
+    def contains(self, x: float, y: float) -> bool:
+        reach = max(INK_REACH, self.width / 2)
+        return any(_distance((x, y), a, b) <= reach for a, b in zip(self.points, self.points[1:]))
+
+
+def make_ink(points, color, width: float) -> Ink:
+    """A pen stroke from the points of a mouse drag: corners of the polyline rounded off (Chaikin, twice), then
+    points that add nothing to the shape dropped, so the file stays small."""
+    pts = [(float(x), float(y)) for x, y in points]
+    pts = [p for i, p in enumerate(pts) if i == 0 or p != pts[i - 1]]
+    if len(pts) == 1:
+        pts.append((pts[0][0] + 0.01, pts[0][1]))
+    else:
+        for _ in range(2):
+            cut = [pts[0]]
+            for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+                cut += [(0.75 * ax + 0.25 * bx, 0.75 * ay + 0.25 * by),
+                        (0.25 * ax + 0.75 * bx, 0.25 * ay + 0.75 * by)]
+            pts = cut + [pts[-1]]
+        pts = _simplify(pts, 0.05)
+    return Ink(tuple((round(x, 2), round(y, 2)) for x, y in pts), tuple(color), width)
+
+
+def _distance(p, a, b) -> float:
+    """From point p to the line segment a-b."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    n = dx * dx + dy * dy
+    t = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / n)) if n else 0.0
+    return math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
+
+
+def _simplify(pts: list, tolerance: float) -> list:
+    """Douglas-Peucker: drop points closer than tolerance to the line between the ones kept."""
+    keep, todo = {0, len(pts) - 1}, [(0, len(pts) - 1)]
+    while todo:
+        i, j = todo.pop()
+        if j - i < 2:
+            continue
+        far, k = max((_distance(pts[k], pts[i], pts[j]), k) for k in range(i + 1, j))
+        if far > tolerance:
+            keep.add(k)
+            todo += [(i, k), (k, j)]
+    return [pts[k] for k in sorted(keep)]
+
+
+def _ink_boxes(strokes) -> tuple[Rect, ...]:
+    """Small boxes along the lines of an Ink annotation, so a click inside a drawn circle doesn't hit it."""
+    out = []
+    for pts in strokes:
+        for (ax, ay), (bx, by) in zip(pts, pts[1:] or pts):
+            n = max(1, math.ceil(math.hypot(bx - ax, by - ay) / 8))
+            for i in range(n):
+                xs = [ax + (bx - ax) * t / n for t in (i, i + 1)]
+                ys = [ay + (by - ay) * t / n for t in (i, i + 1)]
+                out.append((min(xs) - INK_REACH, min(ys) - INK_REACH, max(xs) + INK_REACH, max(ys) + INK_REACH))
+    return tuple(out)
+
+
 def line_turns(page, rects) -> tuple[int, ...]:
     """Direction of the text in each rect, in degrees clockwise: 0 = left to right, 90 = downwards, ... The text
     of a page with /Rotate usually runs up or down in the unrotated coordinates used here."""
@@ -165,7 +237,7 @@ class FileAnnot(NamedTuple):
     """An annotation already in the file, as listed for hit testing (unrotated source coordinates)."""
     idx: int
     kind: str                       # PyMuPDF type name, e.g. "Highlight"
-    rects: tuple[Rect, ...]         # quads for markup, otherwise the annotation rect
+    rects: tuple[Rect, ...]         # quads for markup, boxes along pen lines, otherwise the annotation rect
     color: tuple | None
 
     @property
@@ -186,6 +258,8 @@ def list_file_annots(page) -> list[FileAnnot]:
             rects = tuple((min(x for x, _ in v[k:k + 4]), min(y for _, y in v[k:k + 4]),
                            max(x for x, _ in v[k:k + 4]), max(y for _, y in v[k:k + 4]))
                           for k in range(0, len(v), 4))
+        elif kind == "Ink" and v:
+            rects = _ink_boxes(v)
         if not rects:
             r = a.rect
             rects = ((r.x0, r.y0, r.x1, r.y1),)
@@ -458,10 +532,17 @@ class PagesAnnotCmd(AnnotCmd):
 
 
 def add_to_page(page, annots) -> list:
-    """Add highlights, underlines and strikeouts as real PDF annotations to a PyMuPDF page; returns the created
-    annots (notes are skipped)."""
+    """Add highlights, underlines, strikeouts and pen strokes as real PDF annotations to a PyMuPDF page; returns
+    the created annots (notes are skipped)."""
     made = []
     for h in annots:
+        if isinstance(h, Ink):
+            a = page.add_ink_annot([h.points])
+            a.set_border(width=h.width)
+            a.set_colors(stroke=h.color)
+            a.update()
+            made.append(a)
+            continue
         if not isinstance(h, Highlight):
             continue
         add = {UNDERLINE: page.add_underline_annot, STRIKEOUT: page.add_strikeout_annot}.get(

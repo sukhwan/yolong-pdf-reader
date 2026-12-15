@@ -624,6 +624,12 @@ class PdfDocument:
         annots = self.pages[index].annots + (Highlight(rects, tuple(color), kind, turns),)
         return self.execute(AnnotCmd(index, annots, f"cmd.{kind}"))
 
+    def add_ink(self, index: int, points, color, width: float) -> list[int]:
+        """Add a pen stroke through points (display points)."""
+        ref = self.pages[index]
+        ink = annotations.make_ink(self._to_source(ref, points), color, width)
+        return self.execute(AnnotCmd(index, ref.annots + (ink,), "cmd.pen"))
+
     def annot_at(self, index: int, pt) -> int:
         """Index of the topmost unsaved annotation (highlight or note) under pt (display points), or -1."""
         ref = self.pages[index]
@@ -837,7 +843,7 @@ class PdfDocument:
         if w * h * scale * scale > max_pixels:
             scale = (max_pixels / (w * h)) ** 0.5
         ref = self.pages[index]
-        if annotations.needs_copy(ref.annots):
+        if annotations.needs_copy(ref.annots) or (ref.blank and ref.annots):    # e.g. a pen line on a blank page
             return self._render_copy(ref, scale)
         if ref.blank:
             pw, ph = max(1, round(w * scale)), max(1, round(h * scale))
