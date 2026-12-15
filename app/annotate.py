@@ -4,6 +4,8 @@ The tool and color are window-wide (every tab's PageView gets set_tool). A finis
 document (core.annotations.AnnotCmd, undoable); right-click on a highlight offers to delete it.
 Annotation edits use a light refresh (_after_annot): bump the worker generation and re-render only that page,
 keeping the scroll position (the full _after_edit would jump to the page top and rebuild every panel).
+Underline and strikeout (session 19) are the same tool with another kind (mark_kind): the toolbar button shows
+the last kind used, its drop-down menu offers the three kinds and the colors that fit the kind.
 Text tool: a click on empty space asks for a new note (ask_note_text, replaced in tests), a click on a note edits
 it, a drag that starts on a note moves it. The two tools are exclusive.
 Annotations already in the file (session 8.5): right-click offers delete and, for markup/shapes, a new color.
@@ -17,11 +19,12 @@ from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QP
 from PySide6.QtWidgets import QApplication, QMenu, QToolButton
 
 from core import annotations
-from core.annotations import (COLORS, DEFAULT_COLOR, DEFAULT_TEXT_COLOR, DEFAULT_TEXT_SIZE, TEXT_COLORS,
-                              AnnotCmd)
+from core.annotations import (COLORS, DEFAULT_COLOR, DEFAULT_TEXT_COLOR, DEFAULT_TEXT_SIZE, HIGHLIGHT,
+                              LINE_TYPES, MARK_KINDS, STRIKEOUT, TEXT_COLORS, UNDERLINE, AnnotCmd)
 from core.i18n import tr
 from ui.page_view import TOOL_CAPTURE, TOOL_HAND, TOOL_HIGHLIGHT, TOOL_SELECT, TOOL_TEXT
 
+LINE_COLORS = {k: TEXT_COLORS[k] for k in ("red", "blue", "green", "black")}    # underline and strikeout
 MOVE_MIN = 2.0     # a text-tool drag shorter than this (points) is a click
 
 
@@ -115,6 +118,26 @@ def text_icon(rgb) -> QIcon:
     return QIcon(pm)
 
 
+def line_icon(kind: str, rgb) -> QIcon:
+    """Toolbar icon of underline ("U") and strikeout ("S"): a gray letter with a line of the current color."""
+    pm, p = _canvas()
+    font = QFont("Arial")
+    font.setPixelSize(23)
+    font.setBold(True)
+    p.setFont(font)
+    p.setPen(QColor("#555555"))
+    under = kind == UNDERLINE
+    p.drawText(QRectF(0, -2 if under else 0, 32, 28 if under else 32), Qt.AlignmentFlag.AlignCenter,
+               "U" if under else "S")
+    p.fillRect(QRectF(4, 26, 24, 4) if under else QRectF(2, 14.5, 28, 3.5), qcolor(rgb))
+    p.end()
+    return QIcon(pm)
+
+
+def mark_icon(kind: str, rgb) -> QIcon:
+    return marker_icon(rgb) if kind == HIGHLIGHT else line_icon(kind, rgb)
+
+
 class AnnotateMixin:
     def _build_annot_actions(self):
         self.a_select = self._act(tr("act.select"), self.set_select_tool, checkable=True)
@@ -127,8 +150,17 @@ class AnnotateMixin:
         self.doc_actions += [self.a_select, self.a_hand, self.a_copy, self.a_select_all]
         name = self.settings.highlight_color()
         self.highlight_color = name if name in COLORS else DEFAULT_COLOR
-        self.a_highlight = self._act(tr("act.highlight"), self.set_highlighter, "Ctrl+H",
-                                     checkable=True)
+        name = self.settings.line_color()
+        self.line_color = name if name in LINE_COLORS else "red"
+        kind = self.settings.mark_kind()
+        self.mark_kind = kind if kind in MARK_KINDS else HIGHLIGHT
+        self.a_highlight = self._act("", self.set_highlighter, checkable=True)     # toolbar: the last kind used
+        self.mark_actions = {
+            k: self._act(tr(f"act.{k}"), lambda on, k=k: self.set_mark(k, on), key, checkable=True)
+            for k, key in ((HIGHLIGHT, "Ctrl+H"), (UNDERLINE, "Ctrl+U"), (STRIKEOUT, None))}
+        self.mark_menu = QMenu(self)                 # drop-down of the toolbar button: kinds and colors
+        self.mark_menu.addActions(list(self.mark_actions.values()))
+        self.mark_menu.addSeparator()
         self.color_menu = QMenu(tr("menu.highlight_color"), self)
         self.color_actions = {}
         for key, rgb in COLORS.items():
@@ -136,8 +168,15 @@ class AnnotateMixin:
             a.setCheckable(True)
             a.triggered.connect(lambda _=False, k=key: self.set_highlight_color(k))
             self.color_actions[key] = a
+        self.line_color_actions = {}
+        for key, rgb in LINE_COLORS.items():
+            a = self.color_menu.addAction(swatch(rgb), tr(f"color.{key}"))
+            a.setCheckable(True)
+            a.triggered.connect(lambda _=False, k=key: self.set_line_color(k))
+            self.line_color_actions[key] = a
+        self.mark_menu.addActions(self.color_menu.actions())
         self._show_color()
-        self.doc_actions.append(self.a_highlight)
+        self.doc_actions += [self.a_highlight, *self.mark_actions.values()]
         name = self.settings.text_color()
         self.text_color = name if name in TEXT_COLORS else DEFAULT_TEXT_COLOR
         self.a_text = self._act(tr("act.text"), self.set_text_tool, "Ctrl+T", checkable=True)
@@ -156,7 +195,7 @@ class AnnotateMixin:
         m.addAction(self.a_select)
         m.addAction(self.a_hand)
         m.addSeparator()
-        m.addAction(self.a_highlight)
+        m.addActions(list(self.mark_actions.values()))
         m.addMenu(self.color_menu)
         m.addSeparator()
         m.addAction(self.a_text)
@@ -166,7 +205,7 @@ class AnnotateMixin:
         tb.addSeparator()
         tb.addAction(self.a_select)
         tb.addAction(self.a_hand)
-        for act, menu in ((self.a_highlight, self.color_menu), (self.a_text, self.text_color_menu)):
+        for act, menu in ((self.a_highlight, self.mark_menu), (self.a_text, self.text_color_menu)):
             tb.addAction(act)
             btn = tb.widgetForAction(act)
             if isinstance(btn, QToolButton):
@@ -189,12 +228,28 @@ class AnnotateMixin:
 
     # --- Tool and color ---
     def _rgb(self):
-        return COLORS[self.highlight_color]
+        return self._kind_rgb(self.mark_kind)
+
+    def _kind_rgb(self, kind: str):
+        return COLORS[self.highlight_color] if kind == HIGHLIGHT else LINE_COLORS[self.line_color]
 
     def _show_color(self):
-        self.a_highlight.setIcon(marker_icon(self._rgb()))
-        for key, a in self.color_actions.items():
-            a.setChecked(key == self.highlight_color)
+        """Icons, name and the colors offered after a change of the kind of mark or its color."""
+        from app.main_window import plain_text      # (that module imports this one)
+        for kind, a in self.mark_actions.items():
+            a.setIcon(mark_icon(kind, self._kind_rgb(kind)))
+        current = self.mark_actions[self.mark_kind]
+        self.a_highlight.setIcon(current.icon())
+        name, key = plain_text(current.text()), current.shortcut().toString()
+        self.a_highlight.setText(name)
+        self.a_highlight.setIconText(name)
+        self.a_highlight.setToolTip(name + (f" ({key})" if key else ""))
+        for actions, chosen, fits in (
+                (self.color_actions, self.highlight_color, self.mark_kind == HIGHLIGHT),
+                (self.line_color_actions, self.line_color, self.mark_kind != HIGHLIGHT)):
+            for key, a in actions.items():
+                a.setChecked(key == chosen)
+                a.setVisible(fits)
 
     def _show_text_color(self):
         self.a_text.setIcon(text_icon(TEXT_COLORS[self.text_color]))
@@ -214,6 +269,8 @@ class AnnotateMixin:
     def _set_tool(self, tool: str) -> None:
         for t, a in self._tool_actions():
             a.setChecked(t == tool)
+        for kind, a in self.mark_actions.items():
+            a.setChecked(tool == TOOL_HIGHLIGHT and kind == self.mark_kind)
         for v in self.views():
             self._apply_tool(v)
 
@@ -223,7 +280,16 @@ class AnnotateMixin:
     def set_hand_tool(self, on: bool = True) -> None:
         self._set_tool(TOOL_HAND if on else TOOL_SELECT)
 
+    def set_mark(self, kind: str, on: bool = True) -> None:
+        """Turn the highlighter, underline or strikeout tool on (or off); the toolbar button becomes that kind."""
+        if on and kind != self.mark_kind:
+            self.mark_kind = kind
+            self.settings.set_mark_kind(kind)
+            self._show_color()
+        self.set_highlighter(on)
+
     def set_highlighter(self, on: bool) -> None:
+        """The toolbar button: the marking tool with the current kind."""
         self._set_tool(TOOL_HIGHLIGHT if on else TOOL_SELECT)
 
     def set_text_tool(self, on: bool) -> None:
@@ -262,14 +328,21 @@ class AnnotateMixin:
         self.highlight_color = key
         self.settings.set_highlight_color(key)
         self._show_color()
-        self.set_highlighter(True)
+        self.set_mark(HIGHLIGHT)
+
+    def set_line_color(self, key: str) -> None:
+        """Color of underlines and strikeouts; turns the one used last on."""
+        self.line_color = key
+        self.settings.set_line_color(key)
+        self._show_color()
+        self.set_mark(UNDERLINE if self.mark_kind == HIGHLIGHT else self.mark_kind)
 
     # --- Editing ---
     def add_highlight(self, page: int, a, b) -> bool:
         view = self.view
         if view is None:
             return False
-        if view.document().add_highlight(page, a, b, self._rgb()) is None:
+        if view.document().add_highlight(page, a, b, self._rgb(), self.mark_kind) is None:
             self.statusBar().showMessage(tr("status.no_text"), 3000)
             return False
         self._after_annot(view, page)
@@ -460,17 +533,18 @@ class AnnotateMixin:
             m.addAction(tr("act.delete_note"), lambda: self.delete_note(page, k))
             m.addSeparator()
         elif k >= 0:
-            m.addAction(tr("act.delete_highlight"), lambda: self.delete_highlight(page, k))
+            kind = getattr(self.doc.pages[page].annots[k], "kind", HIGHLIGHT)
+            m.addAction(tr(f"act.delete_{kind}"), lambda: self.delete_highlight(page, k))
             m.addSeparator()
         elif (fa := self.doc.file_annot_at(page, pt)) is not None:
             m.addAction(tr("act.delete_annot"), lambda: self.edit_file_annot(page, fa.idx))
             if fa.recolorable:
                 sub = m.addMenu(tr("menu.recolor_annot"))
-                for key, rgb in COLORS.items():
+                for key, rgb in (LINE_COLORS if fa.kind in LINE_TYPES else COLORS).items():
                     sub.addAction(swatch(rgb), tr(f"color.{key}"),
                                   lambda r=rgb: self.edit_file_annot(page, fa.idx, r))
             m.addSeparator()
-        m.addAction(self.a_highlight)
+        m.addActions(list(self.mark_actions.values()))
         m.addMenu(self.color_menu)
         m.addAction(self.a_text)
         m.addMenu(self.text_color_menu)

@@ -611,13 +611,18 @@ class PdfDocument:
         m = self._matrix(ref)
         return [tuple(pymupdf.Rect(r) * m) for r in rects]
 
-    def add_highlight(self, index: int, a, b, color) -> list[int] | None:
-        """Highlight the text between a and b (display points). None if no text was selected."""
+    def add_highlight(self, index: int, a, b, color, kind: str = annotations.HIGHLIGHT) -> list[int] | None:
+        """Highlight, underline or strike out (kind) the text between a and b (display points).
+        None if no text was selected."""
         rects = self.text_rects(index, a, b)
         if not rects:
             return None
-        annots = self.pages[index].annots + (Highlight(rects, tuple(color)),)
-        return self.execute(AnnotCmd(index, annots, "cmd.highlight"))
+        turns = ()          # a highlight fills the whole box, so only lines need the direction of the text
+        if kind != annotations.HIGHLIGHT:
+            ref = self.pages[index]
+            turns = annotations.line_turns(self._docs[ref.source].load_page(ref.src), rects)
+        annots = self.pages[index].annots + (Highlight(rects, tuple(color), kind, turns),)
+        return self.execute(AnnotCmd(index, annots, f"cmd.{kind}"))
 
     def annot_at(self, index: int, pt) -> int:
         """Index of the topmost unsaved annotation (highlight or note) under pt (display points), or -1."""
@@ -634,7 +639,8 @@ class PdfDocument:
         annots = self.pages[index].annots
         if not 0 <= k < len(annots):
             raise ValueError(tr("err.no_target"))
-        key = "cmd.delete_note" if isinstance(annots[k], TextNote) else "cmd.delete_highlight"
+        key = "cmd.delete_note" if isinstance(annots[k], TextNote) else \
+            f"cmd.delete_{getattr(annots[k], 'kind', annotations.HIGHLIGHT)}"
         return self.execute(AnnotCmd(index, annots[:k] + annots[k + 1:], key))
 
     # --- Text notes (session 8; stored like highlights, see core.annotations) ---

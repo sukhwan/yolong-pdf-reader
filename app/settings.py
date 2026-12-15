@@ -270,6 +270,20 @@ class Settings:
     def set_highlight_color(self, name: str) -> None:
         self._s.setValue("annot/highlight_color", name)
 
+    def line_color(self) -> str:
+        """Color of underlines and strikeouts."""
+        return str(self._s.value("annot/line_color", ""))
+
+    def set_line_color(self, name: str) -> None:
+        self._s.setValue("annot/line_color", name)
+
+    def mark_kind(self) -> str:
+        """What the highlighter button does: "highlight", "underline" or "strikeout"."""
+        return str(self._s.value("annot/mark_kind", ""))
+
+    def set_mark_kind(self, kind: str) -> None:
+        self._s.setValue("annot/mark_kind", kind)
+
     # --- Text notes ---
     def text_color(self) -> str:
         return str(self._s.value("annot/text_color", ""))

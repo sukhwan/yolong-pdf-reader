@@ -306,7 +306,7 @@ tests/                  unittest
   can't tell: `_thumbs_last` is set by `_go_from_panel(thumbs=True)` and cleared by `PageView.pressed`); otherwise it switches to the select tool and `PageView.select_all()` sets `_all` (page -> display
   rects from `PdfDocument.all_text_rects()`, filled lazily while painting the pages in view); Copy then takes
   `page_text()` of every page. A click, drag, tool change or document change clears it.
-- Shortcuts: Ctrl+A select all, F5 slideshow, F11 full screen, Ctrl+P print, Ctrl+H highlighter, Ctrl+T text, Ctrl+R/Ctrl+L rotate, Delete delete, Ctrl+Shift+↑/↓ move, Ctrl+Z/Ctrl+Y, Ctrl+S/Ctrl+Shift+S.
+- Shortcuts: Ctrl+A select all, F5 slideshow, F11 full screen, Ctrl+P print, Ctrl+H highlighter, Ctrl+U underline, Ctrl+T text, Ctrl+R/Ctrl+L rotate, Delete delete, Ctrl+Shift+↑/↓ move, Ctrl+Z/Ctrl+Y, Ctrl+S/Ctrl+Shift+S.
 - i18n: **every UI string goes through `tr("key")`** (`core/i18n.py`). Add new strings to both `KO` and `EN` with the same key
   (`tests/test_i18n.py` checks keys and {placeholders} match). **Why not .ts/.qm**: it needs build tools such as lrelease,
   and core's (Qt-free) ValueError messages must be translated the same way — which is also why the module lives in core.
@@ -614,6 +614,12 @@ tests/                  unittest
   whose gap is still `<...>` in the file on disk. **Why that test**: empty signature fields and signatures already broken
   by an earlier save don't count (no repeated warning). Nothing is verified. Save As suggests `<name>_edited.pdf`.
   Extract, Convert and Encrypt with Certificates write new files and don't warn.
+- Underline and strikeout (session 19): other kinds of the highlighter, not new tools: `Highlight.kind` + `mark_kind`
+  (the page tool stays `TOOL_HIGHLIGHT`). The toolbar button `a_highlight` shows and repeats the last kind;
+  `mark_actions` (kinds) are in its drop-down `mark_menu`, the Annotate and the context menu. `color_menu` holds both color
+  sets and shows the one that fits: `COLORS` for highlights, `LINE_COLORS` for lines (own setting). `Highlight.turns` = the
+  text's direction per rect (`line_turns()`), because the line must run along the text's lower edge, which on a page with
+  /Rotate is another side of the rect in unrotated coordinates.
 
 ## Known bugs / fixes (session 13)
 - Render worker: `set_document()` clears `_current`; otherwise a page being rendered for the old generation
@@ -669,3 +675,4 @@ tests/                  unittest
 | 19 | Code review of the whole program: six bug fixes (see "Code review fixes") | ✅ Done |
 | 19.1 | Links on a page: click to go to the target, web/mail addresses after a question | ✅ Done |
 | 19.2 | Warning before saving an electronically signed PDF | ✅ Done |
+| 19.3 | Underline and strikeout (next to the highlighter) | ✅ Done |

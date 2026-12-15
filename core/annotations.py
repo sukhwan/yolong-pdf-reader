@@ -108,12 +108,48 @@ def missing_chars(text: str) -> str:
     return "".join(seen)
 
 
+HIGHLIGHT, UNDERLINE, STRIKEOUT = "highlight", "underline", "strikeout"
+MARK_KINDS = (HIGHLIGHT, UNDERLINE, STRIKEOUT)
+LINE_TYPES = {"Underline", "StrikeOut", "Squiggly", "Ink", "Line", "PolyLine"}   # file annotations drawn as thin lines
+
+
 class Highlight(NamedTuple):
+    """Marked text: a highlight, or (session 19) an underline or strikeout."""
     rects: tuple[Rect, ...]                 # one rectangle per line, unrotated source page coordinates
     color: tuple[float, float, float] = COLORS[DEFAULT_COLOR]
+    kind: str = HIGHLIGHT
+    turns: tuple[int, ...] = ()             # per rect: text direction (see line_turns), () = all left to right
+
+    def quads(self) -> list:
+        """Corners as seen by a reader of the text (the line is drawn along its lower edge / through its middle)."""
+        import pymupdf
+        out = []
+        for i, (x0, y0, x1, y1) in enumerate(self.rects):
+            c = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]        # clockwise from the top left
+            t = self.turns[i] // 90 if i < len(self.turns) else 0
+            ul, ur, lr, ll = c[t:] + c[:t]
+            out.append(pymupdf.Quad(ul, ur, ll, lr))
+        return out
 
     def contains(self, x: float, y: float) -> bool:
         return any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in self.rects)
+
+
+def line_turns(page, rects) -> tuple[int, ...]:
+    """Direction of the text in each rect, in degrees clockwise: 0 = left to right, 90 = downwards, ... The text
+    of a page with /Rotate usually runs up or down in the unrotated coordinates used here."""
+    import pymupdf
+    flags = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+    lines = [(pymupdf.Rect(l["bbox"]), l["dir"]) for b in page.get_text("dict", flags=flags)["blocks"]
+             for l in b.get("lines", ())]
+    out = []
+    for r in rects:
+        area, (dx, dy) = max(((abs(box & pymupdf.Rect(r)) if box.intersects(r) else 0.0, d) for box, d in lines),
+                             key=lambda t: t[0], default=(0.0, (1, 0)))
+        if not area:
+            dx, dy = 1, 0
+        out.append((0 if dx > 0 else 180) if abs(dx) >= abs(dy) else (90 if dy > 0 else 270))
+    return tuple(out)
 
 
 RECOLOR_TYPES = {"Highlight", "Underline", "StrikeOut", "Squiggly", "Ink", "Square", "Circle", "Line",
@@ -422,13 +458,15 @@ class PagesAnnotCmd(AnnotCmd):
 
 
 def add_to_page(page, annots) -> list:
-    """Add highlights as real PDF annotations to a PyMuPDF page; returns the created annots (notes are skipped)."""
-    import pymupdf
+    """Add highlights, underlines and strikeouts as real PDF annotations to a PyMuPDF page; returns the created
+    annots (notes are skipped)."""
     made = []
     for h in annots:
         if not isinstance(h, Highlight):
             continue
-        a = page.add_highlight_annot(quads=[pymupdf.Rect(r).quad for r in h.rects])
+        add = {UNDERLINE: page.add_underline_annot, STRIKEOUT: page.add_strikeout_annot}.get(
+            h.kind, page.add_highlight_annot)
+        a = add(quads=h.quads())
         a.set_colors(stroke=h.color)
         a.update()
         made.append(a)

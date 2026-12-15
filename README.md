@@ -18,7 +18,7 @@ A lightweight, ad-free PDF viewer for Windows.
 - Certificate security: open PDFs encrypted for your certificate (a .pfx file or the Windows certificate store),
   encrypt a PDF for other people's certificates, create your own certificate, save file attachments
 - Page editing: rotate, delete, move, insert other PDFs or blank pages, extract pages, undo/redo
-- Annotations: highlighter, text notes (Korean, Latin and Cyrillic fonts included), delete or recolor existing annotations
+- Annotations: highlighter, underline, strikeout, text notes (Korean, Latin and Cyrillic fonts included), delete or recolor existing annotations
 - Text and image watermarks
 - Capture: drag over part of a page to copy it as a sharp picture (300 dpi), optionally saved as PNG too
 - Print what you see, including unsaved edits (Ctrl+P)
@@ -77,7 +77,7 @@ and a zip attached. The icon is made by `tools\make_icon.py`.
 | Rotate right / left, Delete pages | Ctrl+R / Ctrl+L, Delete |
 | Move pages up / down | Ctrl+Shift+↑ / Ctrl+Shift+↓ |
 | Undo / Redo | Ctrl+Z / Ctrl+Y |
-| Highlighter / Text note | Ctrl+H / Ctrl+T |
+| Highlighter / Underline / Text note | Ctrl+H / Ctrl+U / Ctrl+T |
 
 ## License
 
