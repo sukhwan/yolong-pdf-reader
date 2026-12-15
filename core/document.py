@@ -260,6 +260,7 @@ class PdfDocument:
                 j += 1
             out.insert_pdf(self._docs[r.source], from_page=r.src, to_page=refs[j - 1].src)
             i = j
+        self._restore_links(out, refs)
         for k, r in enumerate(refs):
             if r.rot:
                 page = out.load_page(k)
@@ -271,6 +272,44 @@ class PdfDocument:
         except Exception:
             pass
         return out
+
+    def _restore_links(self, out, refs) -> None:
+        """insert_pdf keeps a link to another page only if that page is in the same call (_build makes one per run
+        of consecutive pages): add the links between runs again. Links to pages left out stay dropped.
+        Rect and target are written in PDF coordinates: insert_link() is wrong for pages with /Rotate."""
+        pos: dict[tuple[int, int], int] = {}
+        for k, r in enumerate(refs):
+            if not r.blank:
+                pos.setdefault((r.source, r.src), k)
+        for k, r in enumerate(refs):
+            if r.blank:
+                continue
+            source = self._docs[r.source]
+            src_page = source.load_page(r.src)
+            wanted = [l for l in src_page.get_links()
+                      if l["kind"] in (pymupdf.LINK_GOTO, pymupdf.LINK_NAMED)
+                      and (r.source, _page_no(l)) in pos]
+            if not wanted:
+                continue
+            page = out.load_page(k)
+            have = [l["from"] for l in page.get_links()]
+            for l in wanted:
+                box = l["from"]
+                if any(max(abs(a - b) for a, b in zip(box, h)) < 0.5 for h in have):
+                    continue
+                no = _page_no(l)
+                to = l.get("to")
+                to = pymupdf.Point(to) if isinstance(to, (tuple, list, pymupdf.Point)) else pymupdf.Point(0, 0)
+                if l["kind"] == pymupdf.LINK_GOTO:       # displayed coordinates; named targets come in PDF ones
+                    to = to * _to_pdf(source.load_page(no))
+                known = {x[0] for x in page.annot_xrefs()}
+                page.insert_link({"kind": pymupdf.LINK_GOTO, "from": box, "page": pos[r.source, no],
+                                  "to": pymupdf.Point(0, 0)})
+                raw = box * _to_pdf(src_page)
+                for xref in {x[0] for x in page.annot_xrefs()} - known:
+                    out.xref_set_key(xref, "Rect", f"[{raw.x0:g} {raw.y0:g} {raw.x1:g} {raw.y1:g}]")
+                    out.xref_set_key(xref, "A", f"<</S/GoTo/D[{out.page_xref(pos[r.source, no])} 0 R"
+                                                f"/XYZ {to.x:g} {to.y:g} {l.get('zoom') or 0:g}]>>")
 
     def _toc_for(self, refs) -> list[list]:
         pos = _first_positions(refs)
@@ -334,9 +373,9 @@ class PdfDocument:
             finally:
                 out.close()
             if password is None and self.cert_key:     # keep the certificate security (same recipients)
-                key = self.cert_key
+                key, source = self.cert_key, self.path
                 try:
-                    (run or (lambda fn: fn()))(lambda: pubsec.encrypt_like(tmp, key))
+                    (run or (lambda fn: fn()))(lambda: pubsec.encrypt_like(tmp, key, source))
                 except Exception:
                     _remove(tmp)
                     raise
@@ -374,6 +413,7 @@ class PdfDocument:
         target = os.path.abspath(path)
         if os.path.normcase(target) in {os.path.normcase(p) for p, _ in self._sources}:
             raise DocumentError(tr("err.export_open_file"))
+        tmp = None
         try:
             out = self.build(pages)
             try:
@@ -382,6 +422,8 @@ class PdfDocument:
                 out.close()
             os.replace(tmp, target)
         except Exception as e:
+            if tmp:
+                _remove(tmp)          # e.g. target is open in another program
             raise DocumentError(str(e)) from e
 
     def export_encrypted(self, path: str, certs: list, own=None, run=None, **perms) -> None:
@@ -909,6 +951,24 @@ def _open_retry(path: str, password: str | None, tries: int = 10, delay: float =
             if k == tries - 1:
                 raise
             time.sleep(delay)
+
+
+def _to_pdf(page) -> "pymupdf.Matrix":
+    """Displayed page coordinates -> PDF coordinates (origin at the bottom left, without /Rotate). Not built from
+    PyMuPDF's page matrices: those are off for rotated pages with a crop box."""
+    crop = page.cropbox                                  # y counted down from the top of the media box
+    left, top = crop.x0, page.mediabox.y1 - crop.y0
+    right, bottom = left + crop.width, top - crop.height
+    return pymupdf.Matrix(*{0: (1, 0, 0, -1, left, top), 90: (0, 1, 1, 0, left, bottom),
+                            180: (-1, 0, 0, 1, right, bottom), 270: (0, -1, -1, 0, right, top)}[page.rotation])
+
+
+def _page_no(link: dict) -> int:
+    """Target page of a get_links() entry, -1 if it has none."""
+    try:
+        return int(link.get("page", -1))
+    except (TypeError, ValueError):
+        return -1
 
 
 def _first_positions(refs) -> dict[int, int]:

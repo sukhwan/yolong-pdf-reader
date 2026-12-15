@@ -21,7 +21,7 @@ import os
 import re
 import time
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QIntValidator, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDockWidget, QFileDialog, QLabel,
                                QLineEdit, QMainWindow, QMessageBox, QProgressDialog,
@@ -474,8 +474,9 @@ class MainWindow(AnnotateMixin, AiMixin, CaptureMixin, ChromeMixin, QMainWindow)
                 self.show_tab(self.find_tab(found[-1]))
                 self.bring_to_front()
             return {"open": found, "active": self.last_active}
-        self.open_paths(paths)
         self.bring_to_front()
+        # Reply first: opening may ask for a password, and the sender opens the files itself after REPLY_TIMEOUT
+        QTimer.singleShot(0, lambda: self.open_paths(paths))
         return {"ok": True}
 
     def changeEvent(self, event):

@@ -554,5 +554,19 @@ class TabsTest(unittest.TestCase):
         self.assertEqual(sum(r() is not None for r in refs), 0)
 
 
+class HandoverTest(unittest.TestCase):
+    def test_reply_before_opening(self):
+        """Opening may wait for a password; the process that sent the file must get its answer first."""
+        with tempfile.TemporaryDirectory() as tmp:
+            win = MainWindow(Settings(os.path.join(tmp, "s.ini")))
+            opened = []
+            win.open_paths = opened.append
+            self.assertEqual(win.handover({"cmd": "open", "paths": ["a.pdf"]}), {"ok": True})
+            self.assertEqual(opened, [])
+            pump(0.05)
+            self.assertEqual(opened, [["a.pdf"]])
+            win.close()
+
+
 if __name__ == "__main__":
     unittest.main()

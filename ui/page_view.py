@@ -49,6 +49,7 @@ TOOL_CAPTURE = "capture"
 CAPTURE = QColor(0, 120, 215)
 SELECTION = QColor(0, 120, 215, 70)    # text selection of the select tool
 ACTIVE_BUDGET = 192 * 1024 * 1024
+MAX_PIXELS = 40_100_000              # PdfDocument.render() makes no larger image (plus rounding)
 INACTIVE_BUDGET = 16 * 1024 * 1024   # inactive tab: keep only a few recently viewed pages (instant switch)
 
 
@@ -57,6 +58,7 @@ class PixmapCache:
 
     def __init__(self, budget_bytes: int):
         self._budget = budget_bytes
+        self._reserved = 0
         self._used = 0
         self._items: OrderedDict[tuple[int, int], QImage] = OrderedDict()
 
@@ -91,8 +93,17 @@ class PixmapCache:
         self._budget = budget_bytes
         self._trim(keep=0)
 
+    @property
+    def budget(self) -> int:
+        return self._budget
+
+    def reserve(self, size: int) -> None:
+        """Room the pages on screen need, even if that is more than the budget: dropping one of them would only
+        have it rendered again at once, forever."""
+        self._reserved = size
+
     def _trim(self, keep: int = 1) -> None:
-        while self._used > self._budget and len(self._items) > keep:
+        while self._used > max(self._budget, self._reserved) and len(self._items) > keep:
             _, dropped = self._items.popitem(last=False)
             self._used -= self._size(dropped)
 
@@ -289,6 +300,7 @@ class PageView(QAbstractScrollArea):
         if gen is None:
             self._gen = -1
             self._request_timer.stop()
+            self._cache.reserve(0)
             self._wanted = []
             self._cache.set_budget(INACTIVE_BUDGET)
         else:
@@ -626,6 +638,27 @@ class PageView(QAbstractScrollArea):
     def _zoom_key(self) -> int:
         return round(self._zoom * self.devicePixelRatioF() * 1000)
 
+    def _image_bytes(self, page: int) -> int:
+        """Cache size of page at the current zoom (at most: render() shrinks huge images)."""
+        w, h = self._sizes[page]
+        s = self._zoom * self.devicePixelRatioF()
+        return min((int(w * s) + 2) * (int(h * s) + 2), MAX_PIXELS) * 4
+
+    def _prefetch(self, around, shown) -> list[int]:
+        """The pages of around worth rendering ahead, nearest first: only as many as fit the cache together with the
+        pages on screen. More would push each other out and be rendered again and again."""
+        used = sum(self._image_bytes(i) for i in shown)
+        self._cache.reserve(used)
+        lo, hi = min(shown, default=self._page), max(shown, default=self._page)
+        out = []
+        for i in sorted((i for i in around if 0 <= i < self.page_count() and i not in shown),
+                        key=lambda i: (lo - i if i < lo else i - hi, i < lo)):
+            used += self._image_bytes(i)
+            if used > self._cache.budget:
+                break
+            out.append(i)
+        return out
+
     def _send_requests(self) -> None:
         if not self._doc or self._gen < 0:
             return
@@ -711,8 +744,7 @@ class PageView(QAbstractScrollArea):
             around = [self._page + 1, self._page - 1]
         else:
             around = lay.pages_in(lay.visible_rows(sy, sy + vh, PREFETCH_ROWS))
-        pre = [i for i in around if 0 <= i < self.page_count() and i not in shown
-               and self._cache.get((i, zkey)) is None]
+        pre = [i for i in self._prefetch(around, shown) if self._cache.get((i, zkey)) is None]
         self._wanted = sorted(missing) + pre
         # right after zooming wait a moment, otherwise request immediately
         zooming = time.monotonic() - self._zoom_time < 0.15

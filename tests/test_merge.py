@@ -152,6 +152,53 @@ class WindowMergeTest(test_editing.EditingTest):
         make_named(self.extra, ["x1", "x2"])
         self.win.ask_insert_paths = lambda: [self.extra]
 
+    def test_links_between_pages_survive(self):
+        """Links whose pages are copied by different insert_pdf calls (a blank page between them) are restored."""
+        path, out = (os.path.join(self.tmp.name, n) for n in ("links.pdf", "links_out.pdf"))
+        for rot in (0, 90, 180, 270):
+            with self.subTest(rot=rot):
+                d = pymupdf.open()
+                for _ in range(4):
+                    d.new_page(width=400, height=600)
+                for to in (1, 3):
+                    d[0].insert_link({"kind": pymupdf.LINK_GOTO, "from": pymupdf.Rect(50, 60 * to, 120, 60 * to + 20),
+                                      "page": to, "to": pymupdf.Point(30, 200)})
+                d[0].insert_link({"kind": pymupdf.LINK_GOTO, "from": pymupdf.Rect(50, 300, 120, 320), "page": 3})
+                xref = d[0].get_links()[2]["xref"]             # this one by name
+                d.xref_set_key(xref, "A", "null")
+                d.xref_set_key(xref, "Dest", "(ch3)")
+                d.xref_set_key(d.pdf_catalog(), "Names",
+                               f"<</Dests<</Names[(ch3)[{d[3].xref} 0 R/XYZ 30 400 0]]>>>>")
+                for page in d:
+                    page.set_cropbox(pymupdf.Rect(20, 30, 380, 560))
+                d[0].set_rotation(rot)
+                d[3].set_rotation(rot)
+                d.save(path)
+                want = [(tuple(map(round, l["from"])), l["page"] + (l["page"] > 1)) for l in d[0].get_links()]
+                target = tuple(map(round, d[0].get_links()[1]["to"]))
+                d.close()
+                doc = PdfDocument(path)
+                doc.insert_blank(2, (400, 600))
+                doc.save(out)
+                doc.close()
+                d = pymupdf.open(out)
+                links = d[0].get_links()
+                got = [(tuple(map(round, l["from"])), l["page"]) for l in links]
+                tos = {tuple(map(round, l["to"])) for l in links if l["page"] == 4}
+                d.close()
+                self.assertEqual(sorted(got), sorted(want))
+                self.assertEqual(tos, {target})                # the named link went to the same place
+
+    def test_failed_export_leaves_no_temp_file(self):
+        folder = os.path.join(self.tmp.name, "busy")
+        os.mkdir(folder)
+        target = os.path.join(folder, "t.pdf")
+        make_pdf(target, 1)
+        with open(target, "rb"):                               # open in another program
+            with self.assertRaises(DocumentError):
+                self.doc.export_pages([0], target)
+        self.assertEqual(os.listdir(folder), ["t.pdf"])
+
     def test_insert_undo_redo_consistent(self):
         w = self.win
         self.assertTrue(w.insert_files(at=2))

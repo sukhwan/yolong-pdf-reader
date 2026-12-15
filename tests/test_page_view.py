@@ -57,6 +57,19 @@ class PageViewTest(unittest.TestCase):
         self.view.close()
         self.doc.close()
 
+    def test_big_zoom_settles(self):
+        """Pages rendered ahead must not push each other out of the cache and be rendered forever."""
+        self.view.go_to(5)
+        for zoom in (6.4, 12.0):
+            self.view.set_zoom(zoom)
+            pump(1.5)
+            count = []
+            slot = lambda gen, kind, page, key, image: count.append(page)
+            self.worker.rendered.connect(slot)
+            pump(0.5)
+            self.worker.rendered.disconnect(slot)
+            self.assertEqual(count, [], zoom)
+
     def test_continuous_scroll_tracks_page_and_bounds_memory(self):
         v = self.view
         v.set_view_mode(MODE_CONTINUOUS)

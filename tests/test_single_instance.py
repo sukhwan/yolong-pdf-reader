@@ -1,6 +1,7 @@
 """Single instance: a later start asks the running windows; open files are shown there, others go to the most
 recent window or (new window mode) stay with the new process."""
 import os
+import threading
 import unittest
 import itertools
 import uuid
@@ -106,6 +107,15 @@ class SingleInstanceTest(unittest.TestCase):
             self.assertIsNone(relay.ask({"cmd": "open", "paths": []}))
         finally:
             si.REPLY_TIMEOUT = old
+
+    def test_expired_message_is_not_handled(self):
+        """The sender gave up and opens the files itself: the window must not open them as well later."""
+        import main
+        relay, handled = main._Relay(), []
+        relay.handler = handled.append
+        for expired, n in ((True, 0), (False, 1)):
+            relay.answer({"msg": {}, "reply": None, "done": threading.Event(), "expired": expired})
+            self.assertEqual(len(handled), n)
 
     def test_bad_message_is_ignored(self):
         from multiprocessing.connection import Client

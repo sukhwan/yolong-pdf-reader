@@ -34,7 +34,8 @@ class Key:
         self.cert = cert                    # asn1crypto x509.Certificate
         self.private_key = private_key      # asn1crypto keys.PrivateKeyInfo, None when Windows keeps the key
         self.store = store                  # core.winstore.StoreCert that decrypts with that key
-        self.handler = None                 # pyHanko PubKeySecurityHandler of the last decrypted file
+        self.handlers = {}                  # file (normcase path) -> its pyHanko PubKeySecurityHandler; one key may
+                                            # open several files, each with its own recipients
 
     @property
     def subject(self) -> str:
@@ -300,7 +301,7 @@ def decrypt(path: str, key: Key, fast: bool = True) -> bytes:
             ok = False
         if not ok:
             raise CertError(tr("cert.err_not_recipient", name=key.subject))
-        key.handler = sh
+        key.handlers[os.path.normcase(os.path.abspath(path))] = sh
         quick = as_standard(data, r, sh, pubkey) if fast else None
         if quick is not None:
             return quick
@@ -463,16 +464,17 @@ def _r6_dict(fk: bytes, encrypt_metadata: bool, stmf: str, strf: str, eff: str) 
             f"/EncryptMetadata {'true' if encrypt_metadata else 'false'}>>").encode()
 
 
-def encrypt_like(path: str, key: Key) -> None:
-    """Encrypt the plain PDF file path in place with the security handler of the file key last decrypted:
+def encrypt_like(path: str, key: Key, source: str) -> None:
+    """Encrypt the plain PDF file path in place with the security handler of source, a file decrypted with key:
     same file key and recipient list, so everyone who could open the original can open the result."""
-    if key.handler is None:
+    handler = key.handlers.get(os.path.normcase(os.path.abspath(source)))
+    if handler is None:
         raise CertError(tr("cert.err_not_pubsec"))
     reader, writer, _ = _pyhanko()
     with open(path, "rb") as f:
         data = f.read()
     w = writer.copy_into_new_writer(reader.PdfFileReader(io.BytesIO(data)))
-    w._assign_security_handler(key.handler)
+    w._assign_security_handler(handler)
     out = io.BytesIO()
     w.write(out)
     tmp = path + ".enc"

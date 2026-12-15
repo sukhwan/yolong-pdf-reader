@@ -96,6 +96,8 @@ class SearchPanel(QWidget):
         self._cancelled: list[SearchJob] = []   # cancelled jobs whose thread may still hold the file open
         self._job_id = 0
         self._syncing = False
+        self._jump = True        # go to the first hit of the running search
+        self._unseen = False     # the current hit was chosen without going there
         self.reveal = lambda: None        # set by the main window: show the side panel on this tab
         self.conceal = lambda: None       # set by the main window: put the side panel back as it was
         outer = QVBoxLayout(self)
@@ -155,6 +157,7 @@ class SearchPanel(QWidget):
         """The current tab changed. Cancel a running search and show the new tab's state."""
         self._cancel_job()
         self._debounce.stop()
+        self._unseen = False
         self._view = view
         st = self.state()
         self.edit.setText(st.query if st else "")
@@ -187,8 +190,10 @@ class SearchPanel(QWidget):
         self.conceal()
         self._refresh()
 
-    def start_search(self) -> None:
+    def start_search(self, jump: bool = True) -> None:
+        """Search for the text of the edit field; jump False keeps the view where it is (document edited)."""
         self._debounce.stop()
+        self._jump, self._unseen = jump, False
         st = self.state()
         if st is None:
             return
@@ -217,7 +222,8 @@ class SearchPanel(QWidget):
         if self.edit.text() != st.query or (not st.done and self._job is None):
             self.start_search()
             return
-        m = st.step(d)
+        m = st.current() if self._unseen and d > 0 else st.step(d)
+        self._unseen = False
         if m is not None:
             self._view.show_match(m)
             self._view.update_search()
@@ -237,9 +243,15 @@ class SearchPanel(QWidget):
         st = self.state()
         self._append(batch)
         if st.add(batch):
-            self._view.show_match(st.current())
+            self._first_hit(st)
         self._view.update_search()
         self._refresh()
+
+    def _first_hit(self, st) -> None:
+        if self._jump:
+            self._view.show_match(st.current())
+        else:
+            self._unseen = True         # F3 goes there first
 
     def _on_finished(self, jid: int, ok: bool) -> None:
         if jid != self._job_id or self._view is None:
@@ -248,7 +260,7 @@ class SearchPanel(QWidget):
         st = self.state()
         if ok:
             if st.finish():
-                self._view.show_match(st.current())
+                self._first_hit(st)
                 self._view.update_search()
         else:
             st.done = True
@@ -274,6 +286,7 @@ class SearchPanel(QWidget):
         if self._syncing or st is None or not 0 <= row < len(st.matches):
             return
         st.index = row
+        self._unseen = False
         self._view.show_match(st.current())
         self._view.update_search()
         self._refresh()
@@ -316,7 +329,7 @@ class SearchPanel(QWidget):
         if st is None or not st.query:
             return
         if self.isVisible():
-            self.start_search()
+            self.start_search(jump=False)
         else:
             self._cancel_job()
             st.reset()

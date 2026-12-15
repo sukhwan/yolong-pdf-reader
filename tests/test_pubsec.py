@@ -5,6 +5,7 @@ Run as a script to write sample files for a manual check: python -m tests.test_p
 import datetime
 import io
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -344,6 +345,26 @@ class PubSecTest(unittest.TestCase):
             other = PdfDocument(self.out(name), self.ids.key("bob"))   # the other recipient still opens it
             self.assertEqual(other.page_count, pages)
             other.close()
+
+    def test_save_keeps_each_files_own_recipients(self):
+        """One key opened two files with different recipients: each is saved for its own."""
+        key = self.ids.key("alice")
+        with_carol = self.out("with_carol.pdf")
+        carol = self.ids.key("carol").cert
+        shutil.copy(self.ids.plain, with_carol)
+        pubsec.encrypt_for(with_carol, [carol], key.cert)
+        doc, other = PdfDocument(self.ids.locked, key), PdfDocument(with_carol, key)
+        try:
+            doc.rotate([0], 90)
+            doc.save(self.out("first.pdf"))
+            doc.rotate([0], 90)
+            doc.save(self.out("first.pdf"))                 # again, now from the saved file
+        finally:
+            doc.close()
+            other.close()
+        PdfDocument(self.out("first.pdf"), self.ids.key("bob")).close()
+        with self.assertRaises(CertificateRequired):
+            PdfDocument(self.out("first.pdf"), self.ids.key("carol"))
 
     def test_save_with_password_replaces_certificate(self):
         doc = PdfDocument(self.ids.locked, self.ids.key("alice"))

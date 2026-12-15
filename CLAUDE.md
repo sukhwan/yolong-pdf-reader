@@ -607,6 +607,19 @@ tests/                  unittest
   other handles are closed, so a failure no longer leaves closed handles behind.
 - `_as_pdf` cache (.hwpx) guarded by a lock (UI, render and search threads).
 
+## Code review fixes (session 19)
+- Certificate security: `pubsec.Key.handlers` keeps one security handler **per file**. Before, the key held only the
+  last one, so with two files open under one key Save encrypted the first for the second file's recipients.
+- PageView cache: pages are rendered ahead only as far as they fit the cache together with the pages on screen
+  (`_prefetch`), and `_Cache.reserve()` lets the pages on screen exceed the budget. Before, large zooms pushed pages
+  out and rendered them again forever (a CPU core busy while idle).
+- `handover("open")` replies before it opens the files (a password dialog took longer than `REPLY_TIMEOUT`, so the
+  new process opened the file too); a message that timed out (`expired`) is not handled later.
+- `_build()` → `_restore_links()`: insert_pdf drops links between pages copied by different calls. Written in raw PDF
+  coordinates (`_to_pdf`), because `insert_link()` and PyMuPDF's matrices are wrong for rotated / cropped pages.
+- Editing with the search open searches again without moving the view (`start_search(jump=False)`).
+- `export_pages()` removes its temp file when the target can't be replaced.
+
 ## Roadmap / progress
 | Session | Content | Status |
 |---|---|---|
@@ -634,3 +647,4 @@ tests/                  unittest
 | 17 | Ask AI through web sites (clipboard + browser, no API, no network access by the app): summarize, ask, translate, explain, key facts; ChatGPT, Gemini, Claude, Copilot and the user's own sites | ✅ Done |
 | 18 | Release v1.1.0 (everything since v1.0.0; 1.0.1 and 1.0.2 were never released): version, README; tag `v1.1.0` → GitHub Release | ✅ Done |
 | 18.5 | Capture part of a page (clipboard, optional PNG file); included in v1.1.0 (released again) | ✅ Done |
+| 19 | Code review of the whole program: six bug fixes (see "Code review fixes") | ✅ Done |

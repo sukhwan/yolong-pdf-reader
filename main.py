@@ -24,13 +24,16 @@ class _Relay(QObject):
     def ask(self, msg: dict) -> dict | None:
         """Called on the listening thread: wait for the window's answer. None if it doesn't answer in time
         (the window is busy or hung): the new start then opens the files in a window of its own."""
-        box = {"msg": msg, "reply": None, "done": threading.Event()}
+        box = {"msg": msg, "reply": None, "done": threading.Event(), "expired": False}
         self.request.emit(box)
         if not box["done"].wait(single_instance.REPLY_TIMEOUT):
+            box["expired"] = True       # the window must not open the files as well when it gets to the message
             return None
         return box["reply"]
 
     def answer(self, box) -> None:
+        if box["expired"]:
+            return
         try:
             box["reply"] = self.handler(box["msg"])
         finally:

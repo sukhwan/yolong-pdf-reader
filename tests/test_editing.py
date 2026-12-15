@@ -185,6 +185,26 @@ class EditingTest(unittest.TestCase):
             pump(0.02)
         self.assertEqual([m.page for m in self.view.search_state.matches], [1])
 
+    def test_edit_with_search_open_keeps_the_page(self):
+        w = self.win
+        w.search_panel.open()
+        w.search_panel.edit.setText("page 1")
+        w.search_panel.start_search()
+
+        def wait():
+            deadline = time.monotonic() + 5
+            while not self.view.search_state.done and time.monotonic() < deadline:
+                pump(0.02)
+        wait()
+        self.view.go_to(2)
+        page = self.view.page()
+        w.rotate_pages(90, [page])
+        wait()
+        pump(0.05)
+        self.assertEqual(self.view.page(), page)
+        w.search_panel.step(1)                                 # F3 goes to the hit that was not shown
+        self.assertEqual(self.view.page(), self.view.search_state.current().page)
+
     def test_save_overwrite_while_open_and_reopen(self):
         w = self.win
         self.wait_render(0)
