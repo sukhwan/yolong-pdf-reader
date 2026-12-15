@@ -7,9 +7,17 @@ A lightweight, ad-free PDF viewer for Windows.
 - **Views Hangul documents (HWP and HWPX)** — no Hancom Office needed. Text and tables are shown on A4 pages
   and can be saved as PDF or converted like any PDF. (The original page layout and pictures in .hwp files are not
   reproduced; password-protected and distribution .hwp files can't be opened.)
-- Several documents in tabs, thumbnails and outline (F4), search (Ctrl+F), password-protected PDFs
+- Several documents in tabs, thumbnails and outline (F4), search with a result list (Ctrl+F)
+- Start page with recent files; pin the ones you use often. Files opened from Explorer go to the running window
+  (or to a new one: View › Open Other Files In)
+- Slideshow (F5), full screen reading (F11) and night mode
+- Images (PNG, JPEG, BMP, GIF, TIFF) open as A4 pages and can be saved as PDF
+- Password-protected PDFs: open them, set a password or remove it
+- Certificate security: open PDFs encrypted for your certificate (a .pfx file or the Windows certificate store),
+  encrypt a PDF for other people's certificates, create your own certificate, save file attachments
 - Page editing: rotate, delete, move, insert other PDFs or blank pages, extract pages, undo/redo
 - Annotations: highlighter, text notes (Korean, Latin and Cyrillic fonts included), delete or recolor existing annotations
+- Text and image watermarks
 - Print what you see, including unsaved edits (Ctrl+P)
 - Convert to PNG/JPEG, Word (docx), Excel (tables) and PowerPoint (page images)
 - Ask AI: summarize, translate, explain or ask about a document with your own ChatGPT, Gemini, Claude or Copilot
@@ -55,8 +63,10 @@ and a zip attached. The icon is made by `tools\make_icon.py`.
 |---|---|
 | Open / Close tab / Next tab | Ctrl+O / Ctrl+W / Ctrl+Tab |
 | Save / Save as / Print | Ctrl+S / Ctrl+Shift+S / Ctrl+P |
+| Copy / Select all | Ctrl+C / Ctrl+A |
 | Find / Next / Previous | Ctrl+F / F3 / Shift+F3 |
 | Side panel (thumbnails, outline) | F4 |
+| Slideshow / Full screen | F5 / F11 |
 | Zoom in / out | Ctrl++ / Ctrl+-, Ctrl+Wheel |
 | Actual size / Fit width / Fit page | Ctrl+1 / Ctrl+2 / Ctrl+0 |
 | Previous / Next page | PgUp / PgDn, ← / →, Ctrl+PgUp / Ctrl+PgDn |
@@ -70,5 +80,6 @@ and a zip attached. The icon is made by `tools\make_icon.py`.
 
 GNU AGPL v3 — [LICENSE](LICENSE). PDF engine [PyMuPDF](https://github.com/pymupdf/PyMuPDF) (AGPL),
 UI [Qt for Python](https://www.qt.io/qt-for-python) (LGPL), Word conversion
-[pdf2docx](https://github.com/ArtifexSoftware/pdf2docx) (MIT), note fonts NanumGothic and Noto Sans (SIL OFL 1.1).
+[pdf2docx](https://github.com/ArtifexSoftware/pdf2docx) (MIT), certificate security
+[pyHanko](https://github.com/MatthiasValvekens/pyHanko) (MIT), note fonts NanumGothic and Noto Sans (SIL OFL 1.1).
 All bundled components: [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
