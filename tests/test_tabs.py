@@ -10,7 +10,8 @@ import weakref
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pymupdf
-from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
 
 from app.main_window import APP_NAME, MainWindow
@@ -119,6 +120,62 @@ class TabsTest(unittest.TestCase):
         bar = w.empty.scroll.verticalScrollBar()
         self.assertGreater(bar.maximum(), 0)                  # not all rows fit: the list scrolls
         self.assertLess(w.empty.column.geometry().bottom(), w.empty.hint.geometry().top())
+
+    def test_start_page_pins_files(self):
+        """Pinned files are listed first in the user's order: pin button, context menu, dragging; they survive
+        Clear List, and opening one doesn't move it."""
+        w, page = self.win, self.win.empty
+        a, b, c = self.pdfs
+        gone = os.path.join(self.tmp.name, "gone.pdf")
+        for p in (gone, a, b, c):
+            self.settings.add_recent(p)
+        page.refresh()
+
+        def listed():
+            return [x.path for x in page.buttons]
+
+        def row(path):
+            return next(r for r in page.rows if r.path == path)
+        self.assertEqual(listed(), [c, b, a, gone])
+        row(a).pin.click()
+        row(gone).pin.click()                                 # a missing file can be pinned and unpinned too
+        row(b).pin.click()
+        self.assertEqual(listed(), [a, gone, b, c])
+        flush_deletes()                                       # the clicked buttons' old rows
+        pump(0.02)
+        menu = page.context_menu(row(b))
+        self.assertEqual([x.isEnabled() for x in menu.actions() if not x.isSeparator()], [True, True, False])
+        menu.actions()[2].trigger()                           # Move Up
+        self.assertEqual(listed(), [a, b, gone, c])
+        pump(0.02)
+        # drag: the grip of the last pinned row to the top; then a row itself below the pinned ones
+        self.drag(row(gone).grip, row(a).button)
+        self.assertEqual(listed(), [gone, a, b, c])
+        self.drag(row(a).button, row(c).button)
+        self.assertEqual(listed(), [gone, b, a, c])
+        self.assertIs(w.stack.currentWidget(), page)          # dragging didn't open the file
+        self.assertEqual(Settings(self.ini).pinned_files(), [gone, b, a])
+        row(a).button.click()
+        w.close_tab(0)
+        self.assertEqual(listed(), [gone, b, a, c])
+        page.clear_button.click()
+        self.assertEqual(listed(), [gone, b, a])
+        self.assertFalse(page.clear_button.isVisible())
+        row(b).pin.click()                                    # not in the recent list any more: added again
+        self.assertEqual(listed(), [gone, a, b])
+        self.assertEqual(self.settings.recent_files(), [b])
+
+    def drag(self, source, target):
+        from PySide6.QtTest import QTest
+        start = source.rect().center()
+        first, last = source.mapToGlobal(start), target.mapToGlobal(target.rect().center())
+        QTest.mousePress(source, Qt.MouseButton.LeftButton, pos=start)
+        for pos in ((first + last) / 2, last):                # global: the row moves under the mouse
+            move = QMouseEvent(QEvent.Type.MouseMove, QPointF(source.mapFromGlobal(pos)), QPointF(pos),
+                               Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+            QCoreApplication.sendEvent(source, move)
+        QTest.mouseRelease(source, Qt.MouseButton.LeftButton, pos=start)
+        pump(0.02)
 
     def test_settings_use_ini_not_registry(self):
         self.win._set_view_mode(MODE_SINGLE)

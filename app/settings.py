@@ -15,6 +15,11 @@ ORG = APP = "Yolong PDF Reader"
 OLD_NAMES = ("Yolong PDF", "YolongPDF")
 
 
+def _has(files: list[str], path: str) -> bool:
+    key = os.path.normcase(path)
+    return any(os.path.normcase(p) == key for p in files)
+
+
 def migrate(new: QSettings, old: QSettings) -> None:
     """Move the settings of an earlier name (old key) to the new key once; values already in the new key (such
     as the language written by the installer) win. The old key is emptied afterwards."""
@@ -58,7 +63,10 @@ class Settings:
 
     # --- Recent files ---
     def recent_files(self) -> list[str]:
-        value = self._s.value("recent_files", [])
+        return self._paths("recent_files")
+
+    def _paths(self, key: str) -> list[str]:
+        value = self._s.value(key, [])
         if isinstance(value, str):  # a single item comes back as str
             value = [value]
         return [p for p in (value or []) if p]
@@ -76,6 +84,31 @@ class Settings:
 
     def clear_recent(self) -> None:
         self._s.setValue("recent_files", [])
+
+    # --- Pinned files (top of the start page, in the user's order; kept by Clear List) ---
+    def pinned_files(self) -> list[str]:
+        return self._paths("pinned_files")
+
+    def pin(self, path: str) -> None:
+        """Add path below the files already pinned."""
+        if not _has(self.pinned_files(), path):
+            self._s.setValue("pinned_files", self.pinned_files() + [path])
+
+    def unpin(self, path: str) -> None:
+        """Back to the recent files: to the top if it had left that list, so it doesn't vanish."""
+        key = os.path.normcase(path)
+        self._s.setValue("pinned_files", [p for p in self.pinned_files() if os.path.normcase(p) != key])
+        if not _has(self.recent_files(), path):
+            self.add_recent(path)
+
+    def move_pinned(self, path: str, index: int) -> None:
+        """Put a pinned file at position index among the pinned ones."""
+        key = os.path.normcase(path)
+        files = self.pinned_files()
+        rest = [p for p in files if os.path.normcase(p) != key]
+        if len(rest) < len(files):
+            rest.insert(max(0, index), path)
+            self._s.setValue("pinned_files", rest)
 
     # --- Last position per file (page, and the zoom if it was set by hand; 0 = a fit mode) ---
     def _positions(self) -> list:

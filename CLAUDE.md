@@ -328,6 +328,13 @@ tests/                  unittest
   a QScrollArea whose maximum height is the rows' height, so it takes only what it needs and scrolls (thin dark
   scroll bar, as needed) when the window is lower; a "Clear List" button right of the title emits
   `clearRequested` → `_clear_recent()` (no confirmation, like the menu item).
+  Pinned files: `Settings.pinned_files()` (key `pinned_files`, its own ordered list, no limit) come first, above a
+  line; opening one doesn't move it, Clear List keeps them, and they are not repeated below (the File menu list is
+  unchanged). `FileRow` = `RecentRow` + grip (pinned only) + pin button; order by dragging the row or its grip
+  (`_DragButton`, live reordering in `_drag`, saved in `_drop`) or Move Up/Down in the context menu. The buttons
+  are siblings of the RecentRow, so a missing (disabled) file can still be unpinned. `unpin()` puts a file that
+  had left the recent list back on top of it. `refresh()` deletes the old rows later (it runs inside their clicks)
+  and keeps the scroll position.
 
 - Single instance (session 14): a file opened from Explorer that is already open in a running window is never
   opened again: that window switches to its tab and comes to the front. Other files go to the most recently
