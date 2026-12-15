@@ -45,7 +45,7 @@ from ui.thumbnail_panel import ThumbnailPanel
 CONVERT_EXT = {"image": ".png", "docx": ".docx", "xlsx": ".xlsx", "pptx": ".pptx"}  # File > Convert, default extension
 
 APP_NAME = "Yolong PDF Reader"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 APP_URL = "https://github.com/sukhwan/yolong-pdf-reader"   # source code (AGPL), shown in the About box
 MENU_RECENT = 10      # File > Recent Files: access keys &1..&0 (the start page lists all, up to MAX_RECENT)
 # the Yolong character shown in the About box (also the source of the icon's head; bundled by build_exe.bat)
