@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import pymupdf
 
-from core import annotations, hwp, pubsec
+from core import annotations, hwp, links, pubsec
 from core.annotations import (WATERMARKS, AnnotCmd, FileEdit, Highlight, ImageWatermark, PagesAnnotCmd, TextNote,
                               Watermark)
 from core.formats import IMAGE_EXTS
@@ -53,6 +53,7 @@ class PdfDocument:
         self._sizes: dict[tuple[int, int], tuple[float, float]] = {}   # (source, page) -> size
         self._words: dict[tuple[int, int], list] = {}   # (source, page) -> annotations.page_chars()
         self._file_annots: dict[tuple[int, int], list] = {}   # (source, page) -> annotations in the file
+        self._links: dict[tuple[int, int], list] = {}         # (source, page) -> links of the page
         # Edit result = page list (immutable tuple, swapped as a whole, so other threads can read it safely)
         # (reopen reads it from another thread, so it is built up front on the UI thread)
         self._refs: tuple[PageRef, ...] | None = (
@@ -405,6 +406,7 @@ class PdfDocument:
         self._sizes.clear()
         self._words.clear()
         self._file_annots.clear()
+        self._links.clear()
         self._refs = identity(self._doc.page_count)
         self.history.clear()
 
@@ -774,6 +776,41 @@ class PdfDocument:
         rest = tuple(a for a in annots if not (isinstance(a, FileEdit) and a.idx == idx))
         key = "cmd.delete_annot" if color is None else "cmd.recolor_annot"
         return self.execute(AnnotCmd(index, rest + (FileEdit(idx, None if color is None else tuple(color)),), key))
+
+    # --- Links (session 19, core.links): read from the source pages, so they follow page edits ---
+    def _turned(self, ref):
+        """Source page as displayed (own /Rotate applied) -> display points (extra rotation from editing)."""
+        return _rot_shift(pymupdf.Identity, self._docs[ref.source].load_page(ref.src).rect, ref.rot)
+
+    def link_at(self, index: int, pt) -> "links.Link | None":
+        """The topmost link under pt (display points) on page index, or None."""
+        ref = self.pages[index]
+        if ref.blank:
+            return None
+        key = (ref.source, ref.src)
+        found = self._links.get(key)
+        if found is None:
+            found = self._links[key] = links.list_links(self._docs[ref.source].load_page(ref.src))
+        if not found:
+            return None
+        x, y = pymupdf.Point(pt) * ~self._turned(ref)
+        for link in reversed(found):
+            x0, y0, x1, y1 = link.rect
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                return link
+        return None
+
+    def link_target(self, index: int, link) -> "links.Target":
+        """What link (from link_at(index, ...)) opens now: a page moved by editing is found, a deleted one is GONE."""
+        if link.external:
+            url = links.web_address(link.uri)
+            return links.Target(links.WEB, address=url) if url else links.Target(links.BLOCKED)
+        source = self.pages[index].source
+        no, pt = links.resolve(self._docs[source], link.uri)
+        for k, r in enumerate(self.pages):
+            if no >= 0 and not r.blank and (r.source, r.src) == (source, no):
+                return links.Target(links.PAGE, k, tuple(pymupdf.Point(pt) * self._turned(r)) if pt else None)
+        return links.Target(links.GONE)
 
     def is_note(self, index: int, k: int) -> bool:
         return isinstance(self.pages[index].annots[k], TextNote)

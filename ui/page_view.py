@@ -16,18 +16,22 @@ Design: "layout -> request only visible pages -> background render -> LRU cache"
 - Select and hand tools (session 12.5): TOOL_SELECT (the default) drags a text selection that stays on screen
   until the next click; selected_text()/copy_selection() give its text (Ctrl+C). TOOL_HAND drags the page around.
 - Capture tool (session 18): TOOL_CAPTURE drags a rectangle on one page, captureRequested(page, start, end).
+- Links (session 19): with the select and hand tools a link shows a pointing hand and a tooltip; a click (press and
+  release without moving) emits linkClicked(page, link), a drag from a link selects text or pans as usual.
 - Single-page view: only one page is laid out, but the vertical scroll bar covers the whole document (SingleScroll).
   So never use the bar's value as the content offset: _voffset() / _set_voffset() work in every view mode.
 """
 from __future__ import annotations
 
+import html
 import time
 from collections import OrderedDict
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
-from PySide6.QtWidgets import QAbstractScrollArea, QApplication
+from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QToolTip
 
+from core import links
 from core.i18n import tr
 from core.layout import MODE_CONTINUOUS, MODE_SINGLE, Layout, SingleScroll, fit_zoom, make_rows
 from core.search import SearchState
@@ -46,6 +50,8 @@ HIT = QColor(255, 220, 0, 90)          # search match
 HIT_CUR = QColor(255, 120, 0, 130)     # current match
 TOOL_SELECT, TOOL_HAND, TOOL_HIGHLIGHT, TOOL_TEXT = "select", "hand", "highlight", "text"
 TOOL_CAPTURE = "capture"
+LINK_TOOLS = (TOOL_SELECT, TOOL_HAND)
+CLICK_MOVE = 4     # pixels: moving further than this from the press is a drag, not a click on a link
 CAPTURE = QColor(0, 120, 215)
 SELECTION = QColor(0, 120, 215, 70)    # text selection of the select tool
 ACTIVE_BUDGET = 192 * 1024 * 1024
@@ -128,6 +134,7 @@ class PageView(QAbstractScrollArea):
     textRequested = Signal(int, object, object)        # page, press, release (display points)
     captureRequested = Signal(int, object, object)     # page, drag start, drag end (display points)
     contextRequested = Signal(int, object, QPoint)     # page, point (display points), global position
+    linkClicked = Signal(int, object)   # page, core.links.Link
     pressed = Signal()             # any mouse press on the page area (Select All: the page view is in use again)
 
     def __init__(self, worker, parent=None):
@@ -159,6 +166,7 @@ class PageView(QAbstractScrollArea):
         self._night = False
         self._selection = None     # select tool: (page, start, end, display rects) after a drag
         self._all: dict[int, list] | None = None   # Select All: page -> display rects (filled while painting)
+        self._link_press = None    # (press position, (page, link)) until released or dragged away
         self._pan = None           # hand tool: (press position, horizontal value, vertical value)
         self._tool_color = QColor(255, 235, 60)
         self._drag = None          # (page, start point) while dragging with the highlighter
@@ -168,6 +176,7 @@ class PageView(QAbstractScrollArea):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.viewport().setAutoFillBackground(False)
+        self.viewport().setMouseTracking(True)      # pointing hand over links
         bar = self.verticalScrollBar()
         bar.actionTriggered.connect(self._on_bar_action)
         bar.sliderReleased.connect(self._on_bar_released)
@@ -224,6 +233,7 @@ class PageView(QAbstractScrollArea):
     def _cancel_drag(self) -> None:
         """Forget a text/note drag in progress (its page changed or left the layout)."""
         self._drag, self._preview, self._note_box, self._note_start = None, [], None, None
+        self._link_press = None
 
     def set_night(self, on: bool) -> None:
         self._night = bool(on)
@@ -237,12 +247,29 @@ class PageView(QAbstractScrollArea):
         if color is not None:
             self._tool_color = QColor(color)
         self._drag, self._preview, self._note_box = None, [], None
-        self._selection = self._pan = self._all = None
+        self._selection = self._pan = self._all = self._link_press = None
+        self._set_tool_cursor()
+        self.viewport().update()
+
+    def _set_tool_cursor(self) -> None:
         shape = {TOOL_SELECT: Qt.CursorShape.IBeamCursor, TOOL_HAND: Qt.CursorShape.OpenHandCursor,
                  TOOL_HIGHLIGHT: Qt.CursorShape.IBeamCursor, TOOL_TEXT: Qt.CursorShape.CrossCursor,
                  TOOL_CAPTURE: Qt.CursorShape.CrossCursor}
-        self.viewport().setCursor(shape.get(tool, Qt.CursorShape.ArrowCursor))
-        self.viewport().update()
+        self.viewport().setCursor(shape.get(self._tool, Qt.CursorShape.ArrowCursor))
+
+    def link_at(self, pos: QPointF):
+        """(page, link) under a widget position, None without a link or with a tool that doesn't follow links."""
+        hit = self.page_at(pos) if self._tool in LINK_TOOLS else None
+        link = self._doc.link_at(*hit) if hit else None
+        return (hit[0], link) if link else None
+
+    def _link_tip(self, page: int, link) -> str:
+        t = self._doc.link_target(page, link)
+        if t.kind == links.PAGE:
+            return tr("link.page", n=t.page + 1)
+        if t.kind == links.WEB:
+            return t.address if len(t.address) <= 200 else t.address[:200] + "…"
+        return tr("status.link_gone" if t.kind == links.GONE else "status.link_blocked")
 
     def tool(self) -> str:
         return self._tool
@@ -446,6 +473,18 @@ class PageView(QAbstractScrollArea):
                 self._page = self._rows[row][0]
                 self.pageChanged.emit(self._page)
         self.viewport().update()
+
+    def show_point(self, page: int, pt=None) -> None:
+        """Go to page with the display point pt at the top of the view (None: the top of the page)."""
+        self.go_to(page, force=True)
+        if not self._doc or pt is None:
+            return
+        r = self._match_rect(page, (*pt, *pt))
+        ox, oy = self._origin()
+        self._set_voffset(round(r.y() + oy - MARGIN))
+        h = self.horizontalScrollBar()
+        if not h.value() - ox <= r.x() <= h.value() - ox + self.viewport().width():
+            h.setValue(round(r.x() + ox - MARGIN))
 
     def _match_rect(self, page: int, rect) -> QRectF:
         """Page coordinates (points) -> content coordinates."""
@@ -765,6 +804,8 @@ class PageView(QAbstractScrollArea):
     def mousePressEvent(self, event) -> None:
         self.pressed.emit()
         left = event.button() == Qt.MouseButton.LeftButton
+        link = self.link_at(event.position()) if left else None
+        self._link_press = (event.position(), link) if link else None
         if self._tool == TOOL_HAND and left and self._doc:
             self._pan = (event.position(), self.horizontalScrollBar().value(), self._voffset())
             self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
@@ -786,6 +827,11 @@ class PageView(QAbstractScrollArea):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
+        if self._link_press is not None:
+            if (event.position() - self._link_press[0]).manhattanLength() <= CLICK_MOVE:
+                event.accept()
+                return
+            self._link_press = None
         if self._pan is not None:
             start, h, v = self._pan
             d = event.position() - start
@@ -814,9 +860,35 @@ class PageView(QAbstractScrollArea):
             self.viewport().update()
             event.accept()
             return
+        if not event.buttons():
+            if self.link_at(event.position()):
+                self.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
+            elif self.viewport().cursor().shape() == Qt.CursorShape.PointingHandCursor:
+                self._set_tool_cursor()
         super().mouseMoveEvent(event)
 
+    def viewportEvent(self, event) -> bool:
+        if event.type() == QEvent.Type.ToolTip:
+            hit = self.link_at(QPointF(event.pos()))
+            if hit:              # the address comes from the file: never as HTML
+                QToolTip.showText(event.globalPos(), f"<qt>{html.escape(self._link_tip(*hit))}</qt>", self.viewport())
+            else:
+                QToolTip.hideText()
+            return True
+        return super().viewportEvent(event)
+
     def mouseReleaseEvent(self, event) -> None:
+        if self._link_press is not None and event.button() == Qt.MouseButton.LeftButton:
+            hit = self._link_press[1]
+            self._pan = None
+            self._cancel_drag()
+            event.accept()
+            if self.link_at(event.position()) == hit:
+                self.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
+                self.linkClicked.emit(*hit)        # last: a dialog may open
+            else:
+                self._set_tool_cursor()
+            return
         if self._pan is not None and event.button() == Qt.MouseButton.LeftButton:
             self._pan = None
             self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)

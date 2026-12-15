@@ -39,6 +39,7 @@ app/annotate.py         AnnotateMixin for MainWindow: highlighter and text tools
 app/settings.py         QSettings wrapper (20 recent files, last page per file, window geometry, fit mode, language). Tests use Settings(ini_path)
 core/document.py        PdfDocument: open, password, sources (merging), page sizes, outline, render (RGB buffer), reopen(), editing, save(), export_pages()
 core/ai.py              Ask AI (session 17): default AI sites, tasks, prompt text, address check (no network)
+core/links.py           links of a page (session 19): list, resolve targets, which addresses may be opened
 core/layout.py          row grouping and page rectangles per view mode (continuous/single/two pages)
 core/page_ops.py        PageRef page list, edit commands (rotate/delete/move/insert), History (Undo/Redo, modified flag)
 core/search.py          search (SearchJob thread, per-tab SearchState) and text extraction
@@ -55,6 +56,7 @@ ui/render_worker.py     background render thread (opens its own copy of the docu
 ui/thumbnail_panel.py   thumbnails (lazy render, max 300 loaded, multi-select, context menu, drag to reorder) / ui/outline_panel.py outline / ui/search_panel.py search tab of the side panel (Ctrl+F)
 ui/attachment_panel.py  attachments tab of the side panel (session 15): list, double-click / context menu saves one
 app/capture.py          CaptureMixin for MainWindow (session 18): capture a rectangle of a page to the clipboard / a PNG
+app/links.py            LinkMixin for MainWindow (session 19): follow a clicked link (page / web after a question)
 app/auto_paste.py       Ask AI: sends Ctrl+V to the browser once the AI site is open (ctypes, safety checks)
 ui/slideshow.py         slideshow (session 12.6): full-screen window, one fitted page at a time
 ui/start_page.py        StartPage (`MainWindow.empty`, shown with no document): up to 20 recent files in a scrolling list with Clear List (click opens; missing ones grayed out) above the open/drop hint
@@ -596,6 +598,15 @@ tests/                  unittest
   to the clipboard; Edit > Also Save Captures to a File (`Settings.capture_save()`, off by default) also asks for a
   PNG (`ask_capture_path()`, replaced in tests; `<document>_p3.png`, `_p3_2.png`, ...).
 
+- Links (session 19): with the select and hand tools a link shows a pointing hand and a tooltip (page number or
+  address); press and release within `CLICK_MOVE` pixels emits `PageView.linkClicked`, a drag selects or pans as
+  before. `PdfDocument.link_at()` lists a source page's links once (`_links` cache, cleared on save),
+  `link_target()` finds the target in the current page list (moved, inserted files; deleted → notice) and
+  `PageView.show_point()` puts it at the top. **Why `first_link` + `doc.resolve_link()`, not `page.get_links()`**:
+  that one returns named targets in PDF coordinates and wrong values for missing ones on rotated pages. Web and
+  mail links always show the full address and the real host (`ask_open_link`, replaced in tests with `open_link`);
+  links that start a program or open another file are never followed (`links.web_address()`: http, https, mailto).
+
 ## Known bugs / fixes (session 13)
 - Render worker: `set_document()` clears `_current`; otherwise a page being rendered for the old generation
   made `request()` skip the same page for the new one (a new highlight/note stayed invisible until scrolling).
@@ -648,3 +659,4 @@ tests/                  unittest
 | 18 | Release v1.1.0 (everything since v1.0.0; 1.0.1 and 1.0.2 were never released): version, README; tag `v1.1.0` → GitHub Release | ✅ Done |
 | 18.5 | Capture part of a page (clipboard, optional PNG file); included in v1.1.0 (released again) | ✅ Done |
 | 19 | Code review of the whole program: six bug fixes (see "Code review fixes") | ✅ Done |
+| 19.1 | Links on a page: click to go to the target, web/mail addresses after a question | ✅ Done |

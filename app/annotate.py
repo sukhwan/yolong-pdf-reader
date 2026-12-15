@@ -183,6 +183,7 @@ class AnnotateMixin:
             lambda page, a, b, v=view: v is self.view and self.capture(page, a, b))
         view.contextRequested.connect(
             lambda page, pt, gpos, v=view: v is self.view and self._page_context(page, pt, gpos))
+        self._connect_links(view)
         view.pressed.connect(lambda: setattr(self, "_thumbs_last", False))
         self._apply_tool(view)
 

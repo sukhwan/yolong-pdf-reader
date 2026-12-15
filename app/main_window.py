@@ -32,6 +32,7 @@ from app.ask_ai import AiMixin
 from app.capture import CaptureMixin
 from app.chrome import ChromeMixin
 from app.icons import fit_icon, fullscreen_icon, mode_icon, recent_icon, slideshow_icon, zoom_icon
+from app.links import LinkMixin
 from app.settings import Settings, system_language
 from core import i18n
 from core.i18n import tr
@@ -104,7 +105,7 @@ def plain_text(text: str) -> str:
     return re.sub(r"\(&\w\)", "", text).replace("&", "").rstrip(".").strip()
 
 
-class MainWindow(AnnotateMixin, AiMixin, CaptureMixin, ChromeMixin, QMainWindow):
+class MainWindow(AnnotateMixin, AiMixin, CaptureMixin, ChromeMixin, LinkMixin, QMainWindow):
     def __init__(self, settings: Settings | None = None):
         super().__init__()
         self.settings = settings or Settings()
