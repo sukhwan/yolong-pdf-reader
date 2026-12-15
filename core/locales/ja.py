@@ -289,6 +289,7 @@ STRINGS = {
     "panel.search": "検索",
     "search.page_label": "{page} ページ",
     "search.list_limit": "一覧には最初の {n} 件だけを表示します",
+    "tab.home": "ホーム",
     "start.recent": "最近使ったファイル",
     "start.pin": "ピン留めする",
     "start.unpin": "ピン留めを外す",

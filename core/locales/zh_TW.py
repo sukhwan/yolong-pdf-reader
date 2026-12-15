@@ -289,6 +289,7 @@ STRINGS = {
     "panel.search": "搜尋",
     "search.page_label": "第 {page} 頁",
     "search.list_limit": "清單僅顯示前 {n} 個結果",
+    "tab.home": "首頁",
     "start.recent": "最近的檔案",
     "start.pin": "釘選",
     "start.unpin": "取消釘選",

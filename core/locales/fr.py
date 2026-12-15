@@ -289,6 +289,7 @@ STRINGS = {
     "panel.search": "Recherche",
     "search.page_label": "p. {page}",
     "search.list_limit": "Seuls les {n} premiers résultats sont listés",
+    "tab.home": "Accueil",
     "start.recent": "Fichiers récents",
     "start.pin": "Épingler",
     "start.unpin": "Détacher",

@@ -336,6 +336,14 @@ tests/                  unittest
   had left the recent list back on top of it. `refresh()` deletes the old rows later (it runs inside their clicks)
   and keeps the scroll position.
 
+- Home button (session 15, app/chrome.py): corner widget at the right end of the tab bar; shows the start page
+  while documents are open. `home` is a second `StartPage` covering the tab widget's page area (`_Cover` keeps its
+  size), so the tabs stay visible. **Why not a real tab**: every tab is a PageView (`views()`, `tabs.count()`,
+  indexes). While `_home` is set, `MainWindow.view` is None and the window acts as with no document (tools off,
+  side panel empty, no tab active for the worker). Left by a click on any tab (`tabBarClicked` for the current
+  one), opening a file, Ctrl+Tab, Esc or the button again. **Switch tabs from code with `show_tab(i)`**, not
+  `tabs.setCurrentIndex()`, which does nothing when i is already current. Closing a tab on Home stays there.
+
 - Single instance (session 14): a file opened from Explorer that is already open in a running window is never
   opened again: that window switches to its tab and comes to the front. Other files go to the most recently
   active window (default) or to a new window: View > Open Other Files In > Current Window / New Window

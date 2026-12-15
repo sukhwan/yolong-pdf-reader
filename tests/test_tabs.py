@@ -165,6 +165,53 @@ class TabsTest(unittest.TestCase):
         self.assertEqual(listed(), [gone, a, b])
         self.assertEqual(self.settings.recent_files(), [b])
 
+    def test_home_button(self):
+        """Home shows the start page over the open documents; the tabs stay and a click on one returns."""
+        from PySide6.QtTest import QTest
+        w = self.win
+        for p in self.pdfs[:2]:
+            w.open_path(p)
+        view = w.view
+        w.home_button.click()
+        pump(0.02)
+        self.assertTrue(w.home.isVisible() and w.tabs.tabBar().isVisible())
+        self.assertEqual(w.home.size(), view.size())
+        self.assertEqual([b.path for b in w.home.buttons], [self.pdfs[1], self.pdfs[0]])
+        self.assertIsNone(w.view)
+        self.assertFalse(w.a_save_as.isEnabled() or w.a_close.isEnabled())
+        self.assertEqual(w.windowTitle(), APP_NAME)
+        bar = w.tabs.tabBar()
+        QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=bar.tabRect(1).center())    # the current tab
+        self.assertIs(w.view, view)
+        self.assertFalse(w.home.isVisible() or w.home_button.isChecked())
+        self.assertIs(w._active, view)
+        w.show_home()
+        w.home.buttons[1].click()                              # a.pdf is open: its tab
+        self.assertEqual((w.tabs.count(), w.tabs.currentIndex()), (2, 0))
+        self.assertFalse(w.home.isVisible())
+        w.show_home()
+        w.home.buttons[0].click()                              # the recent order is unchanged: b.pdf
+        self.assertIs(w.view, view)
+        w.show_home()
+        w._cycle_tab(1)                                        # Ctrl+Tab
+        self.assertIs(w.view, view)
+        w.show_home()
+        w.open_path(self.pdfs[2])                              # a new tab leaves Home
+        self.assertEqual(w.view.document().path, self.pdfs[2])
+        w.show_home()
+        QTest.keyClick(w, Qt.Key.Key_Escape)
+        self.assertIsNotNone(w.view)
+        w.show_home()
+        w.close_tab(2)                                         # closing the current tab stays on Home
+        self.assertTrue(w.home.isVisible() and w._home)
+        self.assertIsNone(w._active)
+        w.close_tab(0)
+        w.close_tab(0)
+        self.assertFalse(w._home)
+        self.assertIs(w.stack.currentWidget(), w.empty)
+        w.open_path(self.pdfs[0])
+        self.assertIsNotNone(w.view)
+
     def drag(self, source, target):
         from PySide6.QtTest import QTest
         start = source.rect().center()

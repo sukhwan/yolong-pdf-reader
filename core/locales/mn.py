@@ -289,6 +289,7 @@ STRINGS = {
     "panel.search": "Хайлт",
     "search.page_label": "{page}-р хуудас",
     "search.list_limit": "Жагсаалтад зөвхөн эхний {n} үр дүнг харуулна",
+    "tab.home": "Нүүр",
     "start.recent": "Сүүлийн файлууд",
     "start.pin": "Тогтоох",
     "start.unpin": "Тогтоохыг болих",

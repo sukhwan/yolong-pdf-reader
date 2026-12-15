@@ -289,6 +289,7 @@ STRINGS = {
     "panel.search": "Поиск",
     "search.page_label": "с. {page}",
     "search.list_limit": "В списке показаны только первые {n} результатов",
+    "tab.home": "Главная",
     "start.recent": "Недавние файлы",
     "start.pin": "Закрепить",
     "start.unpin": "Открепить",

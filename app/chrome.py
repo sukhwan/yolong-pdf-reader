@@ -5,22 +5,107 @@
   shows the menu bar until its menu closes (like Windows Explorer), so keyboard use stays as before.
 - The status bar is off by default (View > Status Bar); while it is hidden its messages appear as a small
   notice at the bottom left of the page area.
+- Home: a button at the right end of the tab bar shows the start page while documents are open.
 - Full screen reading mode (View > Full Screen, F11): only the pages stay.
 """
 from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QLabel, QMenu, QToolBar, QToolButton
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QLabel, QMenu, QStackedWidget, QToolBar, QToolButton
 
-from app.icons import menu_icon
+from app.icons import home_icon, menu_icon
 from core.i18n import tr
+from ui.start_page import StartPage
 
 TOAST_STYLE = ("background: rgba(40, 40, 40, 215); color: white; border-radius: 4px; padding: 4px 10px;")
 
 
+HOME_STYLE = """
+QToolButton { border: none; border-radius: 4px; padding: 2px 10px; margin: 1px 4px; color: #222222; }
+QToolButton:hover { background: #e2e2e2; }
+QToolButton:checked { background: #dcdcdc; font-weight: bold; }
+"""
+
+
+class _Cover(QObject):
+    """Keeps a widget as large as its parent, which is no layout's business here (the tab widget's page area)."""
+
+    def __init__(self, widget):
+        super().__init__(widget)
+        self.widget = widget
+        widget.parentWidget().installEventFilter(self)
+
+    def eventFilter(self, obj, event) -> bool:
+        if event.type() == QEvent.Type.Resize:
+            self.widget.resize(event.size())
+        return False
+
+
 class ChromeMixin:
+    # --- Home: the start page while documents are open ---
+    def _make_start_page(self, parent) -> StartPage:
+        page = StartPage(self.settings, parent)
+        page.openRequested.connect(self.open_path)
+        page.clearRequested.connect(self._clear_recent)
+        return page
+
+    def _build_home(self) -> None:
+        """The Home button (corner of the tab bar) and its start page, which covers the tabs' page area. The tabs
+        stay as they are below it; while it is shown `view` is None, so the window acts as with no document."""
+        self._home = self._closing = False
+        self.home_button = QToolButton(self.tabs)
+        self.home_button.setText(tr("tab.home"))
+        self.home_button.setIcon(home_icon())
+        self.home_button.setIconSize(QSize(16, 16))
+        self.home_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.home_button.setToolTip(tr("start.recent"))
+        self.home_button.setCheckable(True)
+        self.home_button.setStyleSheet(HOME_STYLE)
+        self.home_button.clicked.connect(lambda on: self.show_home() if on else self.show_tab())
+        self.tabs.setCornerWidget(self.home_button, Qt.Corner.TopRightCorner)
+        self.home = self._make_start_page(self.tabs.findChild(QStackedWidget))
+        self.home.hide()
+        _Cover(self.home)
+        self.tabs.currentChanged.connect(self._on_current_changed)
+        # a click on the tab that is already current changes nothing in the tab bar, but it leaves Home
+        self.tabs.tabBarClicked.connect(lambda i: i >= 0 and self._home and self.show_tab(i))
+
+    def show_home(self) -> None:
+        """Show the start page over the open documents (Home button)."""
+        if self.tabs.count() and not self._home:
+            self._home = True
+            self._on_tab_changed()
+
+    def show_tab(self, index: int | None = None) -> None:
+        """Show a tab (default: the current one), leaving Home."""
+        if index is not None and index != self.tabs.currentIndex():
+            self.tabs.setCurrentIndex(index)        # -> _on_current_changed
+        elif self._home:
+            self._home = False
+            self._on_tab_changed()
+
+    def _on_current_changed(self, _index: int) -> None:
+        if not self._closing:       # closing a tab while Home is shown stays there
+            self._home = False
+        self._on_tab_changed()
+
+    def _sync_home(self) -> None:
+        """The start page and the Home button as self._home says; the current tab looks inactive meanwhile."""
+        self.home_button.setChecked(self._home)
+        for i in range(self.tabs.count()):
+            dim = self._home and i == self.tabs.currentIndex()
+            self.tabs.tabBar().setTabTextColor(i, QColor("#9a9a9a") if dim else QColor())
+        if self._home:
+            self.home.resize(self.home.parentWidget().size())
+            self.home.show()
+            self.home.raise_()
+            self.home.setFocus()
+        else:
+            self.home.hide()
+
     # --- ☰ menu button and the hidden menu bar ---
     def _build_menu_button(self, tb: QToolBar) -> None:
         mb = self.menuBar()
@@ -86,6 +171,10 @@ class ChromeMixin:
             self.set_full_screen(False)
             event.accept()
             return
+        if key == Qt.Key.Key_Escape and self._home:
+            self.show_tab()
+            event.accept()
+            return
         self._alt_alone = key == Qt.Key.Key_Alt
         if (event.modifiers() == Qt.KeyboardModifier.AltModifier and not self.menuBar().isVisible()
                 and (action := self._menu_for_key(key)) is not None):
@@ -144,7 +233,8 @@ class ChromeMixin:
         tb = self.findChild(QToolBar, "main_toolbar")
         if on:
             self._full_state = (self.isMaximized(), self.dock.isVisible())
-            for w in (self.menuBar(), tb, self.statusBar(), self.tabs.tabBar(), self.dock):
+            for w in (self.menuBar(), tb, self.statusBar(), self.tabs.tabBar(), self.home_button,
+                      self.dock):
                 w.hide()
             self.showFullScreen()
         else:
@@ -154,6 +244,7 @@ class ChromeMixin:
             self.menuBar().setVisible(self.a_menubar.isChecked())
             self.statusBar().setVisible(self.settings.status_bar())
             self.tabs.tabBar().show()
+            self.home_button.show()
             self.dock.setVisible(side)
             self.showMaximized() if maximized else self.showNormal()
         if self.view:

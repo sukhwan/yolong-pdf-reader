@@ -1,6 +1,6 @@
 """Drawn toolbar icons: view modes (continuous / single page / two pages), zoom in/out (magnifier with +/-)
 fit width / fit page (a page with a horizontal / vertical two-headed arrow), the ☰ menu button, slideshow
-(a screen with a play triangle), full screen (four corner brackets) and recent files (a page with a clock)."""
+(a screen with a play triangle), full screen (four corner brackets), recent files (a page with a clock) and Home (a house)."""
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -109,6 +109,20 @@ def menu_icon() -> QIcon:
     p.setPen(QPen(LINE, 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
     for y in (9, 16, 23):
         p.drawLine(QPointF(7, y), QPointF(25, y))
+    p.end()
+    return QIcon(pm)
+
+
+def home_icon() -> QIcon:
+    """The Home button next to the document tabs: a house."""
+    pm = QPixmap(SIZE, SIZE)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QPen(LINE, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.drawPolyline([QPointF(4, 16), QPointF(16, 5), QPointF(28, 16)])                             # roof
+    p.drawPolyline([QPointF(7.5, 14), QPointF(7.5, 27), QPointF(24.5, 27), QPointF(24.5, 14)])    # walls
+    p.drawPolyline([QPointF(13, 27), QPointF(13, 19), QPointF(19, 19), QPointF(19, 27)])          # door
     p.end()
     return QIcon(pm)
 

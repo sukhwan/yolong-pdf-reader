@@ -39,7 +39,6 @@ from ui.outline_panel import OutlinePanel
 from ui.page_view import FIT_NONE, FIT_PAGE, FIT_WIDTH, ZOOM_STEPS, PageView
 from ui.render_worker import RenderWorker
 from ui.search_panel import SearchPanel
-from ui.start_page import StartPage
 from ui.thumbnail_panel import ThumbnailPanel
 
 CONVERT_EXT = {"image": ".png", "docx": ".docx", "xlsx": ".xlsx", "pptx": ".pptx"}  # File > Convert, default extension
@@ -119,10 +118,8 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         self.tabs.setDocumentMode(True)
         # tab bar even for a single document (session 15: auto-hiding it saved little room and the file name was missed)
         self.tabs.tabCloseRequested.connect(self.close_tab)
-        self.tabs.currentChanged.connect(self._on_tab_changed)
-        self.empty = StartPage(self.settings, self)     # no document open: pinned and recent files + hint
-        self.empty.openRequested.connect(self.open_path)
-        self.empty.clearRequested.connect(self._clear_recent)
+        self.empty = self._make_start_page(self)    # no document open: pinned and recent files + hint
+        self._build_home()                          # the same page over the open documents (Home button)
         self.search_panel = SearchPanel(self)      # a tab of the side panel (built with the dock below)
         self.stack = QStackedWidget(self)
         self.stack.addWidget(self.empty)
@@ -154,7 +151,8 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
 
     @property
     def view(self) -> PageView | None:
-        return self.tabs.currentWidget()
+        """The current tab; None with no document or while Home is shown."""
+        return None if self._home else self.tabs.currentWidget()
 
     @property
     def doc(self):
@@ -466,7 +464,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         if msg.get("cmd") == "query":
             found = [p for p in paths if self.find_tab(p) >= 0]
             if found:
-                self.tabs.setCurrentIndex(self.find_tab(found[-1]))
+                self.show_tab(self.find_tab(found[-1]))
                 self.bring_to_front()
             return {"open": found, "active": self.last_active}
         self.open_paths(paths)
@@ -501,11 +499,11 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         path = os.path.abspath(path)
         i = self.find_tab(path)
         if i >= 0:  # already open -> switch to that tab
-            self.tabs.setCurrentIndex(i)
+            self.show_tab(i)
             return True
         doc = self._open_document(path)
         if doc is None:
-            self.empty.refresh()          # a missing file was dropped from the recent list
+            self._refresh_start_pages()   # a missing file was dropped from the recent list
             return False
         view = self._add_tab(doc)
         self._restore_position(view)
@@ -696,13 +694,17 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         if view is self._active:
             self._active = None
         view.dispose()
+        self._closing = True
         self.tabs.removeTab(index)   # -> currentChanged activates another tab
+        self._closing = False
         view.deleteLater()
         if doc:
             doc.close()
         if self.tabs.count() == 0:
-            self._on_tab_changed(-1)
+            self._home = False
+            self._on_tab_changed()
         else:
+            self._sync_home()
             self._update_ui()
         return True
 
@@ -1034,7 +1036,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
 
     def confirm_save(self, view) -> str:
         """When closing a modified document: 'save' / 'discard' / 'cancel'. Replaced in tests."""
-        self.tabs.setCurrentWidget(view)
+        self.show_tab(self.tabs.indexOf(view))
         B = QMessageBox.StandardButton
         ans = self.save_question(view).exec()
         return {B.Save: "save", B.Discard: "discard"}.get(B(ans), "cancel")
@@ -1301,14 +1303,16 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         return True
 
     def close_document(self) -> bool:
-        return bool(self.tabs.count()) and self.close_tab(self.tabs.currentIndex())
+        return self.view is not None and self.close_tab(self.tabs.currentIndex())
 
     def _cycle_tab(self, step: int) -> None:
         n = self.tabs.count()
-        if n > 1:
+        if self._home:
+            self.show_tab()
+        elif n > 1:
             self.tabs.setCurrentIndex((self.tabs.currentIndex() + step) % n)
 
-    def _on_tab_changed(self, _index: int) -> None:
+    def _on_tab_changed(self) -> None:
         view = self.view
         if view is self._active and view is not None:
             return  # an earlier tab was closed and only the index changed
@@ -1327,7 +1331,8 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         self.search_panel.set_view(view)
         if view is None and self.search_panel.isVisible():
             self.search_panel.close_bar()
-        self.stack.setCurrentIndex(1 if view else 0)
+        self.stack.setCurrentIndex(1 if self.tabs.count() else 0)
+        self._sync_home()
         self._on_view_mode_changed()
         self._update_ui()
         if view:
@@ -1348,7 +1353,11 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
 
     def _clear_recent(self):
         self.settings.clear_recent()
+        self._refresh_start_pages()
+
+    def _refresh_start_pages(self) -> None:
         self.empty.refresh()
+        self.home.refresh()
 
     # ---------------- Search panel ----------------
     SEARCH_WIDTH = 280      # the side panel is widened to at least this for the result list
@@ -1378,7 +1387,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         for a in self.doc_actions:
             a.setEnabled(has)
         self.a_remove_watermark.setEnabled(has and v.document().has_watermark())
-        many = self.tabs.count() > 1
+        many = self.tabs.count() > 1 or self._home
         self.a_next_tab.setEnabled(many)
         self.a_prev_tab.setEnabled(many)
         self.page_edit.setEnabled(has)

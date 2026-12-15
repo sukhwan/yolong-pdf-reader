@@ -289,6 +289,7 @@ STRINGS = {
     "panel.search": "搜索",
     "search.page_label": "第 {page} 页",
     "search.list_limit": "列表仅显示前 {n} 个结果",
+    "tab.home": "主页",
     "start.recent": "最近的文件",
     "start.pin": "固定",
     "start.unpin": "取消固定",
