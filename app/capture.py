@@ -1,23 +1,23 @@
 """CaptureMixin for MainWindow (session 18): copy a rectangle of a page as a picture.
 
-The capture tool is one of the exclusive page tools (app/annotate.py), but works once: after a capture, or Esc, the
-tool used before comes back. The picture is not a screen shot: the page is rendered again (PdfDocument.render(), so
+The capture tool is one of the exclusive page tools (app/annotate.py), and stays on for more captures; Esc or
+the button again brings back the tool used before. The picture is not a screen shot: the page is rendered again (PdfDocument.render(), so
 rotation and unsaved annotations are included) at CAPTURE_DPI or the zoom on screen, whichever is finer, and the
-dragged part is cut out. It always goes to the clipboard; with "Also Save Captures to a File" on, a PNG is saved too.
+dragged part is cut out. A menu at the mouse then asks where it goes: the clipboard or a PNG file.
 """
 from __future__ import annotations
 
 import os
 
-from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+from PySide6.QtGui import QCursor, QImage
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox
 
 from app.icons import capture_icon
 from core.i18n import tr
 from ui.page_view import TOOL_CAPTURE, TOOL_SELECT
 
 CAPTURE_DPI = 300
-CAPTURE_MIN = 3.0      # a drag smaller than this (points) is a slip: the tool stays on
+CAPTURE_MIN = 3.0      # a drag smaller than this (points) is a slip: nothing is captured
 
 
 class CaptureMixin:
@@ -26,8 +26,6 @@ class CaptureMixin:
     def _build_capture_actions(self) -> None:
         self.a_capture = self._act(tr("act.capture"), self.set_capture_tool, checkable=True)
         self.a_capture.setIcon(capture_icon())
-        self.a_capture_save = self._act(tr("act.capture_save"), self.settings.set_capture_save, checkable=True)
-        self.a_capture_save.setChecked(self.settings.capture_save())
         self.doc_actions.append(self.a_capture)
 
     def set_capture_tool(self, on: bool = True) -> None:
@@ -74,12 +72,27 @@ class CaptureMixin:
         img = self.capture_image(view, page, a, b)
         if img is None:
             return False
-        self.end_capture()
+        target = self.ask_capture_target()
+        if target == "file":
+            return self._save_capture(view, page, img)
+        if target != "copy":
+            return False               # menu closed: nothing is kept
         QApplication.clipboard().setImage(img)
         self.statusBar().showMessage(tr("status.captured"), 4000)
-        if self.settings.capture_save():
-            self._save_capture(view, page, img)
         return True
+
+    def capture_menu(self) -> QMenu:
+        m = QMenu(self)
+        m.addAction(tr("capture.copy")).setData("copy")
+        m.addAction(tr("capture.file")).setData("file")
+        return m
+
+    def ask_capture_target(self) -> str | None:
+        """"copy", "file" or None (menu closed). Replaced in tests."""
+        m = self.capture_menu()
+        a = m.exec(QCursor.pos())
+        m.deleteLater()
+        return a.data() if a is not None else None
 
     def capture_name(self, view, page: int) -> str:
         """Suggested file: <document>_p3.png next to the document, _p3_2.png if that exists, ..."""
@@ -100,7 +113,7 @@ class CaptureMixin:
     def _save_capture(self, view, page: int, img: QImage) -> bool:
         path = self.ask_capture_path(self.capture_name(view, page))
         if not path:
-            return False               # it is still on the clipboard
+            return False
         if not img.save(path, "PNG"):
             QMessageBox.warning(self, self.windowTitle(), tr("err.capture_save", path=path))
             return False

@@ -357,7 +357,7 @@ class MainWindow(AnnotateMixin, AiMixin, CaptureMixin, ChromeMixin, FormMixin, L
         m.addAction(self.a_exit)
         m = mb.addMenu(tr("menu.edit"))
         for a in (self.a_undo, self.a_redo, None, self.a_copy, self.a_select_all, None,
-                  self.a_capture, self.a_capture_save, None, self.a_find, self.a_find_next,
+                  self.a_capture, None, self.a_find, self.a_find_next,
                   self.a_find_prev):
             m.addSeparator() if a is None else m.addAction(a)
         m = mb.addMenu(tr("menu.page"))

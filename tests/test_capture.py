@@ -1,4 +1,4 @@
-"""Session 18: capture a rectangle of a page to the clipboard and, optionally, to a PNG file."""
+"""Session 18: capture a rectangle of a page to the clipboard or a PNG file."""
 import os
 import unittest
 
@@ -18,6 +18,9 @@ class CaptureTest(test_editing.EditingTest):
         super().setUp()
         self.paths = []
         self.reply = None
+        self.target = "copy"
+        self.frames = []
+        self.win.ask_capture_target = lambda: self.frames.append(self.view._captured) or self.target
         self.win.ask_capture_path = lambda suggested: self.paths.append(suggested) or self.reply
         QApplication.clipboard().clear()
 
@@ -37,30 +40,45 @@ class CaptureTest(test_editing.EditingTest):
         img = QApplication.clipboard().image()
         self.assertAlmostEqual(img.width(), 200 * 300 / 72, delta=8)
         self.assertAlmostEqual(img.height(), 100 * 300 / 72, delta=8)
-        self.assertEqual(self.view.tool(), "highlight")      # one capture, then the tool used before
+        self.assertEqual(self.view.tool(), "capture")        # stays on for the next capture
+        self.assertTrue(w.a_capture.isChecked())
+        self.drag((50, 60), (100, 160))
+        self.assertAlmostEqual(QApplication.clipboard().image().width(), 50 * 300 / 72, delta=8)
+        w.findChild(QToolBar, "main_toolbar").widgetForAction(w.a_capture).click()
+        self.assertEqual(self.view.tool(), "highlight")      # the button again: the tool used before
         self.assertFalse(w.a_capture.isChecked())
         self.assertEqual(self.paths, [])
         self.assertFalse(self.doc.modified)
+        self.assertEqual([f[0] for f in self.frames], [0, 0])     # the frame is kept while the menu is open
+        self.assertIsNone(self.view._captured)
 
-    def test_option_saves_a_png_too(self):
+    def test_menu_offers_clipboard_and_file(self):
+        m = self.win.capture_menu()
+        self.assertEqual([a.data() for a in m.actions()], ["copy", "file"])
+
+    def test_save_to_a_file(self):
         w = self.win
-        self.assertFalse(w.a_capture_save.isChecked())
-        w.a_capture_save.trigger()
-        self.assertTrue(self.settings.capture_save())
+        self.target = "file"
         self.reply = os.path.join(self.tmp.name, "cut.png")
         w.set_capture_tool()
         self.drag((50, 60), (250, 160))
         self.assertTrue(self.paths[0].endswith("doc_p1.png"))
-        saved, clip = QImage(self.reply), QApplication.clipboard().image()
-        self.assertFalse(saved.isNull())
-        self.assertEqual(saved.size(), clip.size())
+        saved = QImage(self.reply)
+        self.assertAlmostEqual(saved.width(), 200 * 300 / 72, delta=8)
         self.assertAlmostEqual(saved.dotsPerMeterX(), 11811, delta=20)       # 300 dpi
+        self.assertTrue(QApplication.clipboard().image().isNull())           # only where it was asked to go
         open(self.paths[0], "wb").close()      # the suggested name is taken now
         self.assertTrue(w.capture_name(self.view, 0).endswith("doc_p1_2.png"))
-        self.reply = None                      # dialog cancelled: still on the clipboard
-        QApplication.clipboard().clear()
-        self.assertTrue(w.capture(0, (50, 60), (90, 90)))
-        self.assertFalse(QApplication.clipboard().image().isNull())
+        self.reply = None                      # dialog cancelled
+        self.assertFalse(w.capture(0, (50, 60), (90, 90)))
+
+    def test_closing_the_menu_keeps_nothing(self):
+        self.target = None
+        self.win.set_capture_tool()
+        self.drag((50, 60), (250, 160))
+        self.assertTrue(QApplication.clipboard().image().isNull())
+        self.assertEqual(self.paths, [])
+        self.assertEqual(self.view.tool(), "capture")
 
     def test_capture_shows_the_right_part_of_the_edited_page(self):
         """The picture is that part of the page as displayed: rotation and unsaved highlights included."""
@@ -74,7 +92,7 @@ class CaptureTest(test_editing.EditingTest):
         self.assertTrue(any(c.red() > 200 and c.green() > 200 and c.blue() < 120 for c in colors))
         self.assertTrue(any(c.red() < 120 and c.green() < 120 for c in colors))      # text
 
-    def test_slip_keeps_the_tool_and_esc_cancels(self):
+    def test_slip_captures_nothing_and_esc_ends(self):
         w = self.win
         w.set_hand_tool()
         w.set_capture_tool()

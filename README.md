@@ -22,7 +22,7 @@ A lightweight, ad-free PDF viewer for Windows.
 - Fill in PDF forms: click a light blue field and type, Tab goes to the next one; check boxes, radio buttons and lists too. Saved fields can be changed again. Not supported: calculated fields (JavaScript) and Adobe XFA forms
 - Annotations: highlighter, underline, strikeout, pen (free drawing), text notes (Korean, Latin and Cyrillic fonts included), delete or recolor existing annotations
 - Text and image watermarks
-- Capture: drag over part of a page to copy it as a sharp picture (300 dpi), optionally saved as PNG too
+- Capture: drag over part of a page to copy it as a sharp picture (300 dpi) or save it as a PNG file
 - Print what you see, including unsaved edits (Ctrl+P)
 - Convert to PNG/JPEG, Word (docx), Excel (tables) and PowerPoint (page images)
 - Ask AI: summarize, translate, explain or ask about a document with your own ChatGPT, Gemini, Claude or Copilot

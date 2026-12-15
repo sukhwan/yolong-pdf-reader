@@ -599,11 +599,11 @@ tests/                  unittest
   Tests replace `run_ai_dialog`, `ask_ai_services`, `open_ai_site`, `reveal_file`.
 
 - Capture (session 18): toolbar button after the text tool and Edit > Capture; `TOOL_CAPTURE` is a fifth exclusive
-  page tool, but works once (then, or on Esc, the tool used before returns). `PageView.captureRequested(page, a, b)` →
+  page tool and stays on after a capture (the user's choice); Esc or the button again returns to the tool used before. `PageView.captureRequested(page, a, b)` →
   `CaptureMixin.capture()`: `PdfDocument.render()` at 300 dpi or the screen zoom, whichever is finer, cropped. **Why not
-  a screen shot**: sharp at any zoom, real colors in night mode, no search marks. Within one page only. Always copied
-  to the clipboard; Edit > Also Save Captures to a File (`Settings.capture_save()`, off by default) also asks for a
-  PNG (`ask_capture_path()`, replaced in tests; `<document>_p3.png`, `_p3_2.png`, ...).
+  a screen shot**: sharp at any zoom, real colors in night mode, no search marks. Within one page only. Then a menu at the
+  mouse (`ask_capture_target()`, replaced in tests) asks: copy to the clipboard or save a PNG; closing it keeps nothing.
+  The frame stays meanwhile (`PageView._captured`). File: `ask_capture_path()` (replaced in tests; `<document>_p3.png`, `_p3_2.png`, ...).
 
 - Links (session 19): with the select and hand tools a link shows a pointing hand and a tooltip (page number or
   address); press and release within `CLICK_MOVE` pixels emits `PageView.linkClicked`, a drag selects or pans as

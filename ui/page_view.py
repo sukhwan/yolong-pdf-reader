@@ -188,6 +188,7 @@ class PageView(FormToolMixin, StampToolMixin, QAbstractScrollArea):
         self._drag = None          # (page, start point) while dragging with the highlighter
         self._preview: list[tuple[float, float, float, float]] = []   # display rects of the drag selection
         self._note_start = self._note_box = None   # text tool: display box of the dragged note, moved box
+        self._captured = None      # (page, box) of a capture while its menu is open
         self._tool_width = 1.0     # pen width (points)
         self._tool_cursor = None   # the tool's own cursor (pen), None = a standard shape
         self._stroke: list[tuple[float, float]] = []    # pen stroke being drawn on page _drag[0]
@@ -812,6 +813,12 @@ class PageView(FormToolMixin, StampToolMixin, QAbstractScrollArea):
             p.setPen(QPen(CAPTURE if capture else self._tool_color, 1, Qt.PenStyle.DashLine))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRect(box)
+        if self._captured and self._captured[0] in shown:
+            box = self._match_rect(*self._captured).translated(-sx, -sy)
+            p.fillRect(box, SELECTION)
+            p.setPen(QPen(CAPTURE, 1, Qt.PenStyle.DashLine))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(box)
         if self._drag and self._preview:
             c = QColor(self._tool_color)
             c.setAlpha(110)
@@ -1042,9 +1049,16 @@ class PageView(FormToolMixin, StampToolMixin, QAbstractScrollArea):
                 self._selection = (page, a, b, preview) if preview else None
                 event.accept()
                 return
-            {TOOL_TEXT: self.textRequested, TOOL_CAPTURE: self.captureRequested}.get(
-                self._tool, self.highlightRequested).emit(page, a, b)
             event.accept()
+            if self._tool == TOOL_CAPTURE:         # the frame stays while the menu asks where the picture goes
+                self._captured = (page, (min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])))
+                try:
+                    self.captureRequested.emit(page, a, b)
+                finally:
+                    self._captured = None
+                    self.viewport().update()
+                return
+            (self.textRequested if self._tool == TOOL_TEXT else self.highlightRequested).emit(page, a, b)
             return
         super().mouseReleaseEvent(event)
 
