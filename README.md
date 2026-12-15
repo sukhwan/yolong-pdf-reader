@@ -11,7 +11,7 @@ A lightweight, ad-free PDF viewer for Windows.
 - Start page with recent files; pin the ones you use often. Files opened from Explorer go to the running window
   (or to a new one: View › Open Other Files In)
 - Links: click to go to the linked page; web and mail addresses are shown before they open in your browser or mail program
-- Slideshow (F5), full screen reading (F11) and night mode
+- Slideshow (F5; the screen stays on), full screen reading (F11) and night mode
 - Images (PNG, JPEG, BMP, GIF, TIFF) open as A4 pages and can be saved as PDF
 - Electronically signed PDFs: a warning before saving would make the signature invalid
 - Password-protected PDFs: open them, set a password or remove it
@@ -79,7 +79,7 @@ and a zip attached. The icon is made by `tools\make_icon.py`.
 | Rotate right / left, Delete pages | Ctrl+R / Ctrl+L, Delete |
 | Move pages up / down | Ctrl+Shift+↑ / Ctrl+Shift+↓ |
 | Undo / Redo | Ctrl+Z / Ctrl+Y |
-| Highlighter / Underline / Text note | Ctrl+H / Ctrl+U / Ctrl+T |
+| Highlighter / Underline / Text note / Capture | Ctrl+H / Ctrl+U / Ctrl+T / Ctrl+Shift+C |
 
 ## License
 

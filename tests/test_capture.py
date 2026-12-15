@@ -5,7 +5,7 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QAction, QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QToolBar
 
@@ -51,6 +51,21 @@ class CaptureTest(test_editing.EditingTest):
         self.assertFalse(self.doc.modified)
         self.assertEqual([f[0] for f in self.frames], [0, 0])     # the frame is kept while the menu is open
         self.assertIsNone(self.view._captured)
+
+    def test_shortcut(self):
+        w = self.win
+        button = w.findChild(QToolBar, "main_toolbar").widgetForAction(w.a_capture)
+        self.assertIn("Ctrl+Shift+C", button.toolTip())
+        w.activateWindow()
+        self.view.setFocus()
+        QApplication.processEvents()
+        keys = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+        QTest.keyClick(self.view, Qt.Key.Key_C, keys)
+        self.assertEqual(self.view.tool(), "capture")
+        QTest.keyClick(self.view, Qt.Key.Key_C, keys)          # again: off
+        self.assertEqual(self.view.tool(), "select")
+        used = [k.toString() for a in w.findChildren(QAction) for k in a.shortcuts()]
+        self.assertEqual(used.count("Ctrl+Shift+C"), 1)
 
     def test_menu_offers_clipboard_and_file(self):
         m = self.win.capture_menu()

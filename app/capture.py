@@ -24,7 +24,7 @@ class CaptureMixin:
     _tool_before_capture = TOOL_SELECT
 
     def _build_capture_actions(self) -> None:
-        self.a_capture = self._act(tr("act.capture"), self.set_capture_tool, checkable=True)
+        self.a_capture = self._act(tr("act.capture"), self.set_capture_tool, "Ctrl+Shift+C", checkable=True)
         self.a_capture.setIcon(capture_icon())
         self.doc_actions.append(self.a_capture)
 

@@ -4,9 +4,12 @@ Keys: Right/Down/PageDown/Space/Enter or click/wheel down -> next; Left/Up/PageU
 -> previous; Home/End; Esc ends (as does going past the last page). The cursor hides after a moment without moving.
 Pages go through PdfDocument.render() -- the screen path, so edits and unsaved annotations show -- on the UI
 thread (a page takes tens of ms); the next page is rendered ahead once the current one is shown.
+The screen stays on and the computer awake during the show (keep_screen_on).
 finished(page) reports the last page shown, so the window can return to it.
 """
 from __future__ import annotations
+
+import sys
 
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter
@@ -16,6 +19,21 @@ HIDE_CURSOR_MS = 2000
 NEXT_KEYS = {Qt.Key.Key_Right, Qt.Key.Key_Down, Qt.Key.Key_PageDown, Qt.Key.Key_Space,
              Qt.Key.Key_Return, Qt.Key.Key_Enter}
 PREV_KEYS = {Qt.Key.Key_Left, Qt.Key.Key_Up, Qt.Key.Key_PageUp, Qt.Key.Key_Backspace}
+
+ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED = 0x80000000, 0x2, 0x1
+
+
+def keep_screen_on(on: bool) -> int:
+    """Ask Windows not to turn off the screen or sleep when idle; returns the state before (0: failed).
+
+    The request belongs to the calling thread (always the UI thread) and ends with the process at the latest; the
+    user's power settings are not changed."""
+    if sys.platform != "win32":
+        return 0
+    import ctypes
+    call = ctypes.WinDLL("kernel32").SetThreadExecutionState
+    call.argtypes, call.restype = [ctypes.c_uint32], ctypes.c_uint32
+    return call(ES_CONTINUOUS | (ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED if on else 0))
 
 
 class Slideshow(QWidget):
@@ -45,6 +63,7 @@ class Slideshow(QWidget):
         self.activateWindow()
         self.setFocus()
         self._hide.start()
+        keep_screen_on(True)
 
     # --- Rendering ---
     def image(self, index: int) -> QImage | None:
@@ -127,5 +146,6 @@ class Slideshow(QWidget):
     def closeEvent(self, event) -> None:
         self._ahead.stop()
         self._hide.stop()
+        keep_screen_on(False)
         self.finished.emit(self._page)
         super().closeEvent(event)

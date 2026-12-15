@@ -9,6 +9,7 @@ from PySide6.QtGui import QKeyEvent, QMouseEvent
 
 from tests import test_editing
 from tests.test_tabs import flush_deletes, pump
+from ui.slideshow import ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, keep_screen_on
 
 
 def key(widget, k):
@@ -58,6 +59,16 @@ class SlideshowTest(test_editing.EditingTest):
         flush_deletes()
         self.assertIsNone(w._slideshow)
         self.assertEqual(self.view.page(), 5)
+
+    @unittest.skipUnless(os.name == "nt", "Windows only")
+    def test_screen_stays_on_only_during_the_show(self):
+        both = ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED
+        keep_screen_on(False)
+        show = self.win.start_slideshow()
+        self.assertEqual(keep_screen_on(True), ES_CONTINUOUS | both)     # Windows reports the state before the call
+        key(show, Qt.Key.Key_Escape)
+        self.assertEqual(keep_screen_on(False) & both, 0)
+        flush_deletes()
 
     def test_action_needs_a_document(self):
         self.assertTrue(self.win.a_slideshow.isEnabled())
