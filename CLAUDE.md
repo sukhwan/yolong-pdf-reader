@@ -41,6 +41,7 @@ core/document.py        PdfDocument: open, password, sources (merging), page siz
 core/ai.py              Ask AI (session 17): default AI sites, tasks, prompt text, address check (no network)
 core/links.py           links of a page (session 19): list, resolve targets, which addresses may be opened
 core/stamps.py          stamp pictures (session 19): image file → upright PNG, background transparent, margin cut off
+core/forms.py           form fields (session 19.6): list, fill, appearance streams, copying fields between documents; FormsMixin for PdfDocument
 core/signatures.py      electronic signatures (session 19): is the file signed, so that saving would break it?
 core/layout.py          row grouping and page rectangles per view mode (continuous/single/two pages)
 core/page_ops.py        PageRef page list, edit commands (rotate/delete/move/insert), History (Undo/Redo, modified flag)
@@ -59,6 +60,8 @@ ui/thumbnail_panel.py   thumbnails (lazy render, max 300 loaded, multi-select, c
 ui/attachment_panel.py  attachments tab of the side panel (session 15): list, double-click / context menu saves one
 app/stamp.py            StampMixin for MainWindow (session 19): Page > Stamp or Signature Image, recent pictures
 ui/stamp_tool.py        StampToolMixin for PageView: pick, move and resize a stamp with the mouse
+app/forms.py            FormMixin for MainWindow (session 19.6): typed values → document, hint when a form is opened
+ui/form_tool.py         FormToolMixin for PageView: tinted fields, click, Tab, editor widgets over the fields
 app/capture.py          CaptureMixin for MainWindow (session 18): capture a rectangle of a page to the clipboard / a PNG
 app/links.py            LinkMixin for MainWindow (session 19): follow a clicked link (page / web after a question)
 app/auto_paste.py       Ask AI: sends Ctrl+V to the browser once the AI site is open (ctypes, safety checks)
@@ -637,8 +640,28 @@ tests/                  unittest
   `TOOL_STAMP`: a click on a free place adds one and picks it (frame with handles); a click beside a picked stamp only
   lets go. Delete is taken with ShortcutOverride, else the window's "delete pages" shortcut would run. `Settings.stamps()`:
   paths and last sizes of 6 pictures, no image data. Tests replace `ask_stamp_path()`.
-- `_render_copy()` copies form fields too (`widgets=True`, session 19): before, the fields of a page with a note, watermark,
+- `_render_copy()` copies form fields too (session 19; since 19.6 with `forms.copy_fields()`): before, the fields of a page with a note, watermark,
   stamp or edited annotation vanished on screen and in print (never in the saved file).
+
+- Form fields (session 19.6, AcroForm): `FormFill(idx, value, on)` in `PageRef.annots` of every page that shows the field
+  (idx = position among the page's widgets), so undo, page edits, drawing (scratch copy, `needs_copy`) and saving work like
+  for other annotations. `fill_field()` finds the other widgets of the same field (radio buttons, repeated fields) by the
+  field's xref: one `PagesAnnotCmd`. `forms.write()` sets /V and /AS and makes the appearance.
+  **Appearance**: viewers show the field's appearance stream, not its value, and MuPDF's own one for Korean refers to a
+  "Batang" font that is not embedded. So text is set in the note fonts on a scratch page, subset there, and the page's
+  content and /Resources become the /AP stream (checked with Windows' own PDF renderer). Text that doesn't fit is made
+  smaller. /NeedAppearances, /XFA (a second copy with the old values) and Adobe usage rights are removed when values are
+  written; fields without an appearance get one first. /DA is left alone (Acrobat uses it when the field is edited there).
+  **PyMuPDF traps**: `insert_pdf(widgets=True)` empties /AcroForm/Fields of the *source* (the next call finds no fields),
+  splits fields that are on two pages and copies whole other pages into the file through /Parent → /Kids → /P; so always
+  `widgets=False` + `forms.copy_fields()`. `select()` drops /AcroForm: use `forms.select_pages()`. `xref_set_key()` with a
+  path through an indirect object writes a wrong value.
+  UI (`ui/form_tool.py`): select and hand tools, no tool, button or menu item (the user's choice). Tint at paint time only.
+  Text and choices open a real Qt widget over the field; **`_act()` connects `_finish_input()` before every slot**, so a value
+  still in the editor is kept by any command (also `_maybe_save()`, tab change, focus loss). `_ghost`: the closed editor
+  stays until the new render arrives (no flash of the old value). Opening shows `status.form_hint` / `status.form_xfa`.
+  Not done: JavaScript (calculated fields, formats), XFA, signature fields, file choosers, push buttons.
+  `python -m tests.form_sample <file.pdf>` writes a sample with every kind of field.
 
 ## Known bugs / fixes (session 13)
 - Render worker: `set_document()` clears `_current`; otherwise a page being rendered for the old generation
@@ -697,3 +720,4 @@ tests/                  unittest
 | 19.3 | Underline and strikeout (next to the highlighter) | ✅ Done |
 | 19.4 | Pen: free drawing with color and width | ✅ Done |
 | 19.5 | Stamp and signature pictures: place, move, resize; form fields no longer vanish next to notes | ✅ Done |
+| 19.6 | Fill in forms (text, check boxes, radio buttons, lists) with embedded Korean text; form fields survive page moves and merging | ✅ Done |

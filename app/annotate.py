@@ -309,6 +309,7 @@ class AnnotateMixin:
             lambda page, pt, gpos, v=view: v is self.view and self._page_context(page, pt, gpos))
         self._connect_links(view)
         self._connect_stamp(view)
+        self._connect_forms(view)
         view.pressed.connect(lambda: setattr(self, "_thumbs_last", False))
         self._apply_tool(view)
 

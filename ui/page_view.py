@@ -16,6 +16,7 @@ Design: "layout -> request only visible pages -> background render -> LRU cache"
 - Select and hand tools (session 12.5): TOOL_SELECT (the default) drags a text selection that stays on screen
   until the next click; selected_text()/copy_selection() give its text (Ctrl+C). TOOL_HAND drags the page around.
 - Capture tool (session 18): TOOL_CAPTURE drags a rectangle on one page, captureRequested(page, start, end).
+- Form fields (session 19.6, ui/form_tool.py): filled in with the select and hand tools, formFilled(page, idx, value).
 - Pen (session 19): TOOL_PEN collects the points of a drag (_stroke) and emits inkRequested(page, points). Finished
   strokes stay in _fresh and are drawn over the old page image until the new render arrives, so nothing flickers.
 - Stamp tool (session 19): TOOL_STAMP, see ui/stamp_tool.py.
@@ -39,6 +40,7 @@ from core import links
 from core.i18n import tr
 from core.layout import MODE_CONTINUOUS, MODE_SINGLE, Layout, SingleScroll, fit_zoom, make_rows
 from core.search import SearchState
+from ui.form_tool import FormToolMixin
 from ui.stamp_tool import StampToolMixin
 
 FIT_NONE, FIT_WIDTH, FIT_PAGE = "none", "width", "page"
@@ -134,7 +136,7 @@ class PixmapCache:
         return img.width() * img.height() * 4
 
 
-class PageView(StampToolMixin, QAbstractScrollArea):
+class PageView(FormToolMixin, StampToolMixin, QAbstractScrollArea):
     pageChanged = Signal(int)      # from 0
     zoomChanged = Signal(float)    # 1.0 = 100%
     fitModeChanged = Signal(str)
@@ -146,6 +148,8 @@ class PageView(StampToolMixin, QAbstractScrollArea):
     textRequested = Signal(int, object, object)        # page, press, release (display points)
     captureRequested = Signal(int, object, object)     # page, drag start, drag end (display points)
     contextRequested = Signal(int, object, QPoint)     # page, point (display points), global position
+    formFilled = Signal(int, int, object)      # page, field (position among the widgets), new value
+    formTyped = Signal()           # the open editor of a field changed or closed (see form_changed())
     linkClicked = Signal(int, object)   # page, core.links.Link
     pressed = Signal()             # any mouse press on the page area (Select All: the page view is in use again)
 
@@ -200,6 +204,7 @@ class PageView(StampToolMixin, QAbstractScrollArea):
 
     # ---------------- Public API ----------------
     def set_document(self, doc) -> None:
+        self._reset_form()
         self._doc = doc
         self._selection = self._all = None
         self._cancel_drag()
@@ -226,6 +231,7 @@ class PageView(StampToolMixin, QAbstractScrollArea):
         Zoom, fit and view mode are kept (the cache is keyed by page number, so it is cleared entirely)."""
         if not self._doc:
             return
+        self._reset_form()
         self._sizes = self._doc.page_sizes()
         self._selection = self._all = None     # page numbers may have changed
         self._picked = None
@@ -253,7 +259,7 @@ class PageView(StampToolMixin, QAbstractScrollArea):
     def _cancel_drag(self) -> None:
         """Forget a text/note drag in progress (its page changed or left the layout)."""
         self._drag, self._preview, self._note_box, self._note_start = None, [], None, None
-        self._stroke, self._link_press = [], None
+        self._stroke, self._link_press, self._form_press = [], None, None
         self._stamp_drag = self._stamp_box = None
 
     def set_night(self, on: bool) -> None:
@@ -265,6 +271,8 @@ class PageView(StampToolMixin, QAbstractScrollArea):
 
     def set_tool(self, tool: str, color: QColor | None = None, width: float = 1.0, cursor=None) -> None:
         """cursor: a QCursor to use instead of the tool's usual shape."""
+        self.finish_form()
+        self._form_focus = self._form_press = None
         self._tool_cursor = cursor
         self._picked = None
         self._tool = tool
@@ -275,6 +283,9 @@ class PageView(StampToolMixin, QAbstractScrollArea):
         self._selection = self._pan = self._all = self._link_press = None
         self._set_tool_cursor()
         self.viewport().update()
+
+    def _fills_forms(self) -> bool:
+        return self._doc is not None and self._tool in LINK_TOOLS
 
     def _set_tool_cursor(self) -> None:
         if self._tool_cursor is not None:
@@ -354,6 +365,8 @@ class PageView(StampToolMixin, QAbstractScrollArea):
     def set_active(self, gen: int | None) -> None:
         """gen: the worker generation for this document (return value of worker.set_document). None -> inactive."""
         if gen is None:
+            self.finish_form()
+            self._drop_ghost()
             self._gen = -1
             self._request_timer.stop()
             self._cache.reserve(0)
@@ -369,6 +382,7 @@ class PageView(StampToolMixin, QAbstractScrollArea):
 
     def dispose(self) -> None:
         """When closing the tab: disconnect from the worker and clear the cache (the caller closes the document)."""
+        self._reset_form()
         self.set_active(None)
         self._cache.clear()
         try:
@@ -549,6 +563,7 @@ class PageView(StampToolMixin, QAbstractScrollArea):
 
     def _set_zoom_value(self, z: float) -> None:
         self._zoom = z
+        self._drop_ghost()
         self._lay_cache = None
         self._zoom_time = time.monotonic()
         self.zoomChanged.emit(z)
@@ -742,6 +757,7 @@ class PageView(StampToolMixin, QAbstractScrollArea):
         self._stale.pop(page, None)
         self._fresh.pop(page, None)
         if key == self._zoom_key():
+            self._drop_ghost(page)
             self.viewport().update()
 
     # ---------------- Events ----------------
@@ -778,10 +794,13 @@ class PageView(StampToolMixin, QAbstractScrollArea):
             else:
                 p.fillRect(rect, Qt.GlobalColor.white)
             self._paint_strokes(p, index, rect)
+            if not self._night:
+                self._paint_fields(p, index)
             if self._night:
                 p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Difference)
                 p.fillRect(rect, NIGHT)
                 p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+                self._paint_fields(p, index)
             p.drawRect(rect.adjusted(-0.5, -0.5, 0.5, 0.5))
         self._paint_hits(p, shown, sx, sy)
         self._paint_stamp_frame(p)
@@ -810,6 +829,8 @@ class PageView(StampToolMixin, QAbstractScrollArea):
                 for rect in self._all[index]:
                     p.fillRect(self._match_rect(index, rect).translated(-sx, -sy), SELECTION)
         p.end()
+        if self._editor is not None:           # scrolled or zoomed: not while painting
+            QTimer.singleShot(0, self._place_editor)
         # pre-render a margin before and after
         if self._mode == MODE_SINGLE:
             around = [self._page + 1, self._page - 1]
@@ -871,7 +892,12 @@ class PageView(StampToolMixin, QAbstractScrollArea):
     def mousePressEvent(self, event) -> None:
         self.pressed.emit()
         left = event.button() == Qt.MouseButton.LeftButton
-        link = self.link_at(event.position()) if left else None
+        if left:
+            self.finish_form()
+            self._form_focus = None
+        field = self.form_at(event.position()) if left else None
+        self._form_press = (event.position(), field[0], field[1].idx) if field else None
+        link = self.link_at(event.position()) if left and not field else None
         self._link_press = (event.position(), link) if link else None
         if self._tool == TOOL_STAMP and left and self._doc:
             event.accept()
@@ -908,11 +934,12 @@ class PageView(StampToolMixin, QAbstractScrollArea):
             elif not event.buttons():
                 self._stamp_cursor(event.position())
             return
-        if self._link_press is not None:
-            if (event.position() - self._link_press[0]).manhattanLength() <= CLICK_MOVE:
+        press = self._link_press or self._form_press
+        if press is not None:
+            if (event.position() - press[0]).manhattanLength() <= CLICK_MOVE:
                 event.accept()
                 return
-            self._link_press = None
+            self._link_press = self._form_press = None
         if self._pan is not None:
             start, h, v = self._pan
             d = event.position() - start
@@ -944,10 +971,14 @@ class PageView(StampToolMixin, QAbstractScrollArea):
             event.accept()
             return
         if not event.buttons():
-            if self.link_at(event.position()):
+            if self._hover_cursor(event.position()):
+                self._hover = True
+            elif self.link_at(event.position()):
                 self.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
-            elif self.viewport().cursor().shape() == Qt.CursorShape.PointingHandCursor:
+                self._hover = True
+            elif self._hover or self.viewport().cursor().shape() == Qt.CursorShape.PointingHandCursor:
                 self._set_tool_cursor()
+                self._hover = False
         super().mouseMoveEvent(event)
 
     def viewportEvent(self, event) -> bool:
@@ -964,6 +995,14 @@ class PageView(StampToolMixin, QAbstractScrollArea):
         if self._stamp_drag is not None and event.button() == Qt.MouseButton.LeftButton:
             event.accept()
             self._stamp_release(event.position())
+            return
+        if self._form_press is not None and event.button() == Qt.MouseButton.LeftButton:
+            press, self._pan = self._form_press, None
+            self._cancel_drag()
+            self._set_tool_cursor()
+            self._form_press = press
+            event.accept()
+            self._form_release(event.position())
             return
         if self._link_press is not None and event.button() == Qt.MouseButton.LeftButton:
             hit = self._link_press[1]
@@ -1016,6 +1055,7 @@ class PageView(StampToolMixin, QAbstractScrollArea):
             event.accept()
 
     def scrollContentsBy(self, dx: int, dy: int) -> None:
+        self._drop_ghost()
         if dy or self._mode != MODE_SINGLE:    # zooming moves the horizontal bar before the vertical one is set
             self._track_page()
         self.viewport().update()
@@ -1025,7 +1065,10 @@ class PageView(StampToolMixin, QAbstractScrollArea):
         self._keep_top(self._apply_fit)
 
     def eventFilter(self, obj, event) -> bool:
-        """Single-page view: the wheel over the scroll bar works like the wheel over the page."""
+        """Single-page view: the wheel over the scroll bar works like the wheel over the page. Form fields: the
+        keys of the open editor."""
+        if obj is self._editor and obj is not None:
+            return self._editor_event(event)
         if (event.type() == QEvent.Type.Wheel and not self._wheeling and self._mode == MODE_SINGLE
                 and not event.modifiers() and obj is self.verticalScrollBar()):
             self.wheelEvent(event)
@@ -1068,7 +1111,7 @@ class PageView(StampToolMixin, QAbstractScrollArea):
         v = self.verticalScrollBar()
         if not self._doc:
             return super().keyPressEvent(event)
-        if self._stamp_key(key):
+        if self._stamp_key(key) or self._form_key(key):
             event.accept()
             return
         if key in (Qt.Key.Key_PageDown, Qt.Key.Key_Space):

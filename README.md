@@ -19,6 +19,7 @@ A lightweight, ad-free PDF viewer for Windows.
   encrypt a PDF for other people's certificates, create your own certificate, save file attachments
 - Page editing: rotate, delete, move, insert other PDFs or blank pages, extract pages, undo/redo
 - Stamp and signature pictures (Page menu): click to place, drag to move or resize; the white background of a photo becomes transparent
+- Fill in PDF forms: click a light blue field and type, Tab goes to the next one; check boxes, radio buttons and lists too. Saved fields can be changed again. Not supported: calculated fields (JavaScript) and Adobe XFA forms
 - Annotations: highlighter, underline, strikeout, pen (free drawing), text notes (Korean, Latin and Cyrillic fonts included), delete or recolor existing annotations
 - Text and image watermarks
 - Capture: drag over part of a page to copy it as a sharp picture (300 dpi), optionally saved as PNG too

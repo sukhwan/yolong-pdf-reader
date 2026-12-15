@@ -233,6 +233,16 @@ class FileEdit(NamedTuple):
     color: tuple[float, float, float] | None = None  # None = delete
 
 
+class FormFill(NamedTuple):
+    """A value put into a form field (session 19.6, core.forms)."""
+    idx: int                 # position among the widgets of the source page
+    value: "str | tuple"     # text, state of a button, export value(s) of a choice
+    on: str = ""             # buttons: name of the checked state
+
+    def contains(self, x: float, y: float) -> bool:
+        return False         # the page view asks the document for form fields
+
+
 class FileAnnot(NamedTuple):
     """An annotation already in the file, as listed for hit testing (unrotated source coordinates)."""
     idx: int
@@ -580,8 +590,8 @@ def add_to_page(page, annots) -> list:
 
 
 def needs_copy(annots) -> bool:
-    """Notes and file edits can't be undone on the in-memory page: draw such pages from a scratch copy."""
-    return any(isinstance(a, (FileEdit,) + CONTENT) for a in annots)
+    """Notes, file edits and form values can't be undone on the in-memory page: draw such pages from a scratch copy."""
+    return any(isinstance(a, (FileEdit, FormFill) + CONTENT) for a in annots)
 
 
 def _edit_file_annots(page, edits) -> None:
@@ -600,6 +610,10 @@ def _edit_file_annots(page, edits) -> None:
 def apply(doc, items) -> None:
     """Write annots into doc for good: items = [(page index, annots)]. Highlights become annots, notes content."""
     notes = []
+    fills = [(i, [a for a in annots if isinstance(a, FormFill)]) for i, annots in items]
+    if any(f for _, f in fills):
+        from core import forms
+        forms.write(doc, fills)
     for i, annots in items:
         if annots:
             edits = file_edits(annots)

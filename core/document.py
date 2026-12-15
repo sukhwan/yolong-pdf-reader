@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import pymupdf
 
-from core import annotations, hwp, links, pubsec, signatures
+from core import annotations, forms, hwp, links, pubsec, signatures
 from core.annotations import (WATERMARKS, AnnotCmd, FileEdit, Highlight, ImageStamp, ImageWatermark, PagesAnnotCmd, TextNote,
                               Watermark)
 from core.formats import IMAGE_EXTS
@@ -39,7 +39,7 @@ class RenderedPage:
     samples: bytes
 
 
-class PdfDocument:
+class PdfDocument(forms.FormsMixin):
     """A PDF plus its edits. Sources: 0 = this file, 1+ = PDFs inserted by merging (see core.page_ops).
 
     _sources is an immutable tuple of (path, password) swapped as a whole, so reopen() can read it from
@@ -54,6 +54,7 @@ class PdfDocument:
         self._words: dict[tuple[int, int], list] = {}   # (source, page) -> annotations.page_chars()
         self._file_annots: dict[tuple[int, int], list] = {}   # (source, page) -> annotations in the file
         self._links: dict[tuple[int, int], list] = {}         # (source, page) -> links of the page
+        self._forms: dict[tuple[int, int], list] = {}         # (source, page) -> form fields (core.forms)
         # Edit result = page list (immutable tuple, swapped as a whole, so other threads can read it safely)
         # (reopen reads it from another thread, so it is built up front on the UI thread)
         self._refs: tuple[PageRef, ...] | None = (
@@ -263,8 +264,9 @@ class PdfDocument:
             while (j < len(refs) and refs[j].source == r.source
                    and refs[j].src == refs[j - 1].src + 1):
                 j += 1
-            out.insert_pdf(self._docs[r.source], from_page=r.src, to_page=refs[j - 1].src)
+            out.insert_pdf(self._docs[r.source], from_page=r.src, to_page=refs[j - 1].src, widgets=False)
             i = j
+        forms.copy_fields(out, [(k, self._docs[r.source], r.src) for k, r in enumerate(refs) if not r.blank])
         self._restore_links(out, refs)
         for k, r in enumerate(refs):
             if r.rot:
@@ -359,7 +361,7 @@ class PdfDocument:
                 out = self._open(self.path, self._password or "")
                 order = [r.src for r in refs]
                 if order != list(range(out.page_count)):
-                    out.select(order)          # the outline is cleaned up as well
+                    forms.select_pages(out, order)     # the outline is cleaned up as well
                 for i, r in enumerate(refs):
                     if r.rot:
                         page = out.load_page(i)
@@ -411,6 +413,7 @@ class PdfDocument:
         self._words.clear()
         self._file_annots.clear()
         self._links.clear()
+        self._forms.clear()
         self._refs = identity(self._doc.page_count)
         self.history.clear()
 
@@ -840,6 +843,10 @@ class PdfDocument:
         """Source page as displayed (own /Rotate applied) -> display points (extra rotation from editing)."""
         return _rot_shift(pymupdf.Identity, self._docs[ref.source].load_page(ref.src).rect, ref.rot)
 
+    @staticmethod
+    def _page_to_pdf(page):
+        return _to_pdf(page)
+
     def link_at(self, index: int, pt) -> "links.Link | None":
         """The topmost link under pt (display points) on page index, or None."""
         ref = self.pages[index]
@@ -915,7 +922,8 @@ class PdfDocument:
                 tmp.new_page(width=ref.size[0], height=ref.size[1])
             else:
                 tmp.insert_pdf(self._docs[ref.source], from_page=ref.src, to_page=ref.src,
-                               links=False, annots=True, widgets=True)
+                               links=False, annots=True, widgets=False)
+                forms.copy_fields(tmp, [(0, self._docs[ref.source], ref.src)])
             annotations.apply(tmp, [(0, ref.annots)])
             pix = tmp.load_page(0).get_pixmap(matrix=pymupdf.Matrix(scale, scale).prerotate(ref.rot),
                                               alpha=False)

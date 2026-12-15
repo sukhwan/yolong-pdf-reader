@@ -34,6 +34,7 @@ from app.chrome import ChromeMixin
 from app.icons import fit_icon, fullscreen_icon, mode_icon, recent_icon, slideshow_icon, zoom_icon
 from app.links import LinkMixin
 from app.settings import Settings, system_language
+from app.forms import FormMixin
 from app.stamp import StampMixin
 from core import i18n
 from core.i18n import tr
@@ -106,7 +107,7 @@ def plain_text(text: str) -> str:
     return re.sub(r"\(&\w\)", "", text).replace("&", "").rstrip(".").strip()
 
 
-class MainWindow(AnnotateMixin, AiMixin, CaptureMixin, ChromeMixin, LinkMixin, StampMixin,
+class MainWindow(AnnotateMixin, AiMixin, CaptureMixin, ChromeMixin, FormMixin, LinkMixin, StampMixin,
                  QMainWindow):
     def __init__(self, settings: Settings | None = None):
         super().__init__()
@@ -182,6 +183,7 @@ class MainWindow(AnnotateMixin, AiMixin, CaptureMixin, ChromeMixin, LinkMixin, S
         if icon is not None:
             a.setIcon(self.style().standardIcon(icon))
         a.setCheckable(checkable)
+        a.triggered.connect(self._finish_input)
         a.triggered.connect(slot)
         return a
 
@@ -521,6 +523,8 @@ class MainWindow(AnnotateMixin, AiMixin, CaptureMixin, ChromeMixin, LinkMixin, S
         self._restore_position(view)
         if doc.attachments_locked:
             self.statusBar().showMessage(tr("status.attach_locked"), 6000)
+        else:
+            self._form_hint(doc)
         self.settings.add_recent(path)
         self.settings.set_last_dir(os.path.dirname(path))
         return True
@@ -1086,6 +1090,7 @@ class MainWindow(AnnotateMixin, AiMixin, CaptureMixin, ChromeMixin, LinkMixin, S
         return answers.get(box.clickedButton(), "cancel")
 
     def _maybe_save(self, view) -> bool:
+        view.finish_form()
         doc = view.document()
         if doc is None or not doc.modified:
             return True
