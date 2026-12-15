@@ -222,6 +222,13 @@ class Settings:
     def set_cert_path(self, path: str) -> None:
         self._s.setValue("cert/pfx", path)
 
+    def cert_remember(self) -> bool:
+        """The certificate dialog's "remember in Windows" checkbox (default on)."""
+        return self._s.value("cert/remember", True, type=bool)
+
+    def set_cert_remember(self, on: bool) -> None:
+        self._s.setValue("cert/remember", bool(on))
+
     def recipients(self) -> dict:
         """Last File > Encrypt with Certificates choices (certificate paths, permissions; never a password)."""
         try:

@@ -42,6 +42,7 @@ core/page_ops.py        PageRef page list, edit commands (rotate/delete/move/ins
 core/search.py          search (SearchJob thread, per-tab SearchState) and text extraction
 core/hwp.py             .hwp 5 (OLE compound file) → HTML of text and tables, standard library only (session 14)
 core/pubsec.py          certificate security (session 15): detect /Adobe.PubSec, load a .pfx key, decrypt/re-encrypt via pyHanko (lazy)
+core/winstore.py        Windows certificate store via ctypes (session 15): certificates with a key, RSA decryption by Windows, import a .pfx
 core/formats.py         IMAGE_EXTS / OPEN_EXTS (no imports, so the UI can filter drops without loading PyMuPDF)
 core/i18n.py            UI string dictionaries (KO/EN) and tr("key", name=value) — Qt-free, also used by core messages
 core/locales/           other UI languages (session 12.7): ja, zh_CN, zh_TW, de, fr, es, ru, mn — one STRINGS dict each, loaded lazily
@@ -525,6 +526,23 @@ tests/                  unittest
   it works at once without the password; `notify(ident.done)` says which file to keep and which to give away.
   No new dependency (cryptography is already bundled with pyHanko). Tests replace `ask_identity()`,
   `ask_identity_path(name)`.
+- Windows certificate store (session 15, step 5): files encrypted for a certificate open **without asking**
+  when its key is in CurrentUser\My (the store Acrobat uses; also where a double-clicked .pfx goes).
+  `core/winstore.py` (ctypes, stdlib only): `certificates()` lists store certificates with a private key;
+  `StoreCert.decrypt()` lets Windows RSA-decrypt the CMS envelope key (CNG `NCryptDecrypt`, PKCS#1 v1.5 or
+  OAEP; old CryptoAPI keys via `CryptDecrypt`, byte order reversed), always **silent** (a key that would show a
+  Windows prompt or smart card PIN fails instead); `import_pfx()` adds a .pfx (CNG KSP, not exportable;
+  re-encoded as 3DES/SHA-1 under a random password if Windows refuses cryptography's AES encoding).
+  `pubsec.Key` has `store` (then `private_key` is None, `path` ""); `Key.credential(pubkey)` gives pyHanko a
+  `SimpleEnvelopeKeyDecrypter` or `StoreDecrypter` (an `EnvelopeKeyDecrypter` calling Windows). **Why the
+  key never leaves Windows**: no exportable copy is needed, and smart-card style keys keep working the same way
+  later. Only RSA store keys are used (EC key agreement is not implemented for them). `_with_certificate`
+  tries window keys, then `pubsec.store_keys()` (read once per window, `_store_keys`), then the dialog, whose
+  checkbox "Add this certificate to Windows" (default on, `Settings.cert_remember()`) calls
+  `remember_certificate()` → `pubsec.remember_key()` after a successful open. Tests patch
+  `pubsec.store_keys` (module setUp) and replace `remember_certificate`, so the user's store is never read or
+  written; `winstore.memory_certificates()` imports a .pfx into an in-memory store (`PKCS12_NO_PERSIST_KEY`;
+  needs `CRYPT_ACQUIRE_CACHE_FLAG` to reach the key) to test the real Windows decryption.
 
 ## Known bugs / fixes (session 13)
 - Render worker: `set_document()` clears `_current`; otherwise a page being rendered for the old generation
@@ -560,4 +578,4 @@ tests/                  unittest
 | 12.7 | UI in 8 more languages (ja, zh_CN, zh_TW, de, fr, es, ru, mn; lazy `core/locales`), installer languages, Noto Sans fallback for note text (accented Latin, Cyrillic), warning for characters no note font has (CJK) | ✅ Done |
 | 13 | Bug fixes from real use and a code review (see "Known bugs / fixes"); renamed to "Yolong PDF Reader"; v1.0.0 released | ✅ Done |
 | 14 | Thumbnail size (Ctrl+wheel / context menu, not saved); Save with Password (AES-256, or remove a password); images → PDF (open/insert png, jpg, ... fitted to A4); night mode; option (off by default) to reopen a file at its last page (and hand-set zoom), remembered for 100 files; toolbar buttons for continuous / single / two pages (drawn icons, same actions as View menu); zoom in/out buttons show a magnifier +/- icon, fit width/page a page with ↔ / ↕; checked toolbar buttons light gray (`TOOLBAR_STYLE` in app/main_window.py); full screen reading mode (F11); slideshow, full screen and recent files (drop-down after Open) toolbar buttons; text and image watermark (color, opacity, angle, pages, live preview); open .hwp 5 documents (text and tables, no Hancom Office needed); search in the side panel with a result list (page + context, click to go); files opened from Explorer: an open file goes to its window, others to the current window or a new one (View menu); start page lists up to 10 recent files above the open/drop hint; compact window: ☰ Menu button with hidden menu bar (Alt shows it, View > Menu Bar to keep it), tab bar only for 2+ documents (shown always since session 15), status bar off by default | ✅ Done |
-| 15 | Certificate security (pyHanko, lazy): ① open PubSec files with a .pfx + password (keys reused per window, clear errors), Save keeps the recipients; ② encrypted attachments only; ③ encrypt for recipients' certificates; ④ create a self-signed certificate | ① done; ② done (attachments panel, attachments-only encryption: read and save attachments, document not savable); ③ done (File > Encrypt with Certificates: recipients + own certificate, print/copy/edit permissions); ④ done (File > Create Certificate: self-signed .pfx + .cer) |
+| 15 | Certificate security (pyHanko, lazy): ① open PubSec files with a .pfx + password (keys reused per window, clear errors), Save keeps the recipients; ② encrypted attachments only; ③ encrypt for recipients' certificates; ④ create a self-signed certificate | ① done; ② done (attachments panel, attachments-only encryption: read and save attachments, document not savable); ③ done (File > Encrypt with Certificates: recipients + own certificate, print/copy/edit permissions); ④ done (File > Create Certificate: self-signed .pfx + .cer); ⑤ done (keys in the Windows certificate store open files without a password; dialog option adds a .pfx there) |

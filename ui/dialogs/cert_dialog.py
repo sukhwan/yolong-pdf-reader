@@ -1,17 +1,18 @@
-"""Certificate for opening a file with certificate security: a .pfx/.p12 file and its password."""
+"""Certificate for opening a file with certificate security: a .pfx/.p12 file, its password and whether to add it
+to the Windows certificate store (then later files open without asking)."""
 from __future__ import annotations
 
 import os
 
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QPushButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
+                               QLineEdit, QPushButton, QVBoxLayout, QWidget)
 
 from core.i18n import tr
 
 
 class CertDialog(QDialog):
     def __init__(self, parent: QWidget | None, filename: str, pfx: str = "", error: str = "",
-                 prompt: str = "cert.prompt"):
+                 prompt: str = "cert.prompt", remember: bool = True):
         super().__init__(parent)
         self.setWindowTitle(tr("cert.title"))
         box = QVBoxLayout(self)
@@ -30,6 +31,10 @@ class CertDialog(QDialog):
         self.pw.setEchoMode(QLineEdit.EchoMode.Password)
         form.addRow(tr("cert.password"), self.pw)
         box.addLayout(form)
+        self.remember = QCheckBox(tr("cert.remember"), self)
+        self.remember.setToolTip(tr("cert.remember_tip"))
+        self.remember.setChecked(remember)
+        box.addWidget(self.remember)
         self.error = QLabel(error, self)
         self.error.setWordWrap(True)
         self.error.setStyleSheet("color: #c42b1c;")
@@ -58,9 +63,10 @@ class CertDialog(QDialog):
 
 
 def ask_certificate(parent: QWidget | None, filename: str, pfx: str = "", error: str = "",
-                    prompt: str = "cert.prompt"):
-    """(pfx path, password), or None if cancelled. prompt: key of the explanation text ({name} = filename)."""
-    dlg = CertDialog(parent, filename, pfx, error, prompt)
+                    prompt: str = "cert.prompt", remember: bool = True):
+    """(pfx path, password, remember in Windows), or None if cancelled. prompt: key of the explanation text
+    ({name} = filename)."""
+    dlg = CertDialog(parent, filename, pfx, error, prompt, remember)
     if dlg.exec() != QDialog.DialogCode.Accepted:
         return None
-    return dlg.path.text().strip(), dlg.pw.text()
+    return dlg.path.text().strip(), dlg.pw.text(), dlg.remember.isChecked()

@@ -112,6 +112,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         self._active: PageView | None = None
         self._thumbs_last = False       # the thumbnail panel was clicked last (Select All)
         self._cert_keys: list = []      # pubsec.Key objects loaded in this window (certificate security)
+        self._store_keys = None         # pubsec.Key objects of the Windows certificate store, read on first use
         self.tabs = QTabWidget(self)
         self.tabs.setTabsClosable(True)
         self.tabs.setMovable(True)
@@ -559,7 +560,9 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         CertificateRequired for a key that doesn't fit. Returns its result, or None if cancelled."""
         from core import pubsec
         from core.document import CertificateRequired
-        for key in self._cert_keys:
+        if self._store_keys is None:        # Windows certificate store: read once per window
+            self._store_keys = pubsec.store_keys()
+        for key in self._cert_keys + self._store_keys:
             try:
                 return attempt(key)
             except CertificateRequired:
@@ -569,7 +572,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
             ans = self.ask_certificate(filename, pfx, error, **ask)
             if ans is None:
                 return None
-            pfx, pw = ans
+            pfx, pw, remember = (ans + (False,))[:3]
             QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
             try:
                 key = pubsec.load_key(pfx, pw)
@@ -581,12 +584,26 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
                 QApplication.restoreOverrideCursor()
             self._cert_keys.append(key)
             self.settings.set_cert_path(pfx)
+            self.settings.set_cert_remember(remember)
+            if remember:
+                self.remember_certificate(pfx, pw)
             return result
 
+    def remember_certificate(self, pfx: str, password: str) -> None:
+        """Add the .pfx to the Windows certificate store (pubsec.remember_key), so later files open without
+        asking. Replaced in tests: they must not touch the user's store."""
+        from core import pubsec
+        if pubsec.remember_key(pfx, password):
+            self._store_keys = None         # read again, with the new certificate
+            self.notify(tr("cert.remembered"))
+        else:
+            self.notify(tr("cert.err_remember"))
+
     def ask_certificate(self, filename: str, pfx: str, error: str, prompt: str = "cert.prompt"):
-        """(.pfx path, password) or None. prompt: the dialog text's key. Replaced in tests."""
+        """(.pfx path, password, remember in Windows) or None. prompt: the dialog text's key. Replaced in tests
+        (which may return only (path, password))."""
         from ui.dialogs.cert_dialog import ask_certificate
-        return ask_certificate(self, filename, pfx, error, prompt)
+        return ask_certificate(self, filename, pfx, error, prompt, self.settings.cert_remember())
 
     def save_attachment(self, name: str, path: str | None = None) -> bool:
         """Save attachment name of the current tab to a file. Attachments encrypted for certificates are
@@ -1123,7 +1140,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         from core import pubsec
         key = os.path.normcase(os.path.abspath(path))
         for k in self._cert_keys:
-            if os.path.normcase(os.path.abspath(k.path)) == key:
+            if k.path and os.path.normcase(os.path.abspath(k.path)) == key:
                 return k.cert
         if path.lower().endswith((".pfx", ".p12")):
             k = pubsec.load_key(path, password)

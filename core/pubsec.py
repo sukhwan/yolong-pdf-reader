@@ -29,15 +29,75 @@ class Key:
     "password" (core.document), so reopen() copies and saving can decrypt again. After the first successful
     decryption it also holds that file's security handler (file key + recipient list) for saving."""
 
-    def __init__(self, path: str, cert, private_key):
-        self.path = path
+    def __init__(self, path: str, cert, private_key, store=None):
+        self.path = path                    # "" for a key of the Windows certificate store
         self.cert = cert                    # asn1crypto x509.Certificate
-        self.private_key = private_key      # asn1crypto keys.PrivateKeyInfo
+        self.private_key = private_key      # asn1crypto keys.PrivateKeyInfo, None when Windows keeps the key
+        self.store = store                  # core.winstore.StoreCert that decrypts with that key
         self.handler = None                 # pyHanko PubKeySecurityHandler of the last decrypted file
 
     @property
     def subject(self) -> str:
         return cert_name(self.cert)
+
+    def credential(self, pubkey):
+        """The pyHanko EnvelopeKeyDecrypter for this key."""
+        if self.store is None:
+            return pubkey.SimpleEnvelopeKeyDecrypter(cert=self.cert, private_key=self.private_key)
+        return _store_decrypter(pubkey)(self.cert, self.store)
+
+
+def _store_decrypter(pubkey):
+    """An EnvelopeKeyDecrypter whose RSA key stays in Windows (core.winstore). Key agreement (EC) is not
+    supported: those recipients fail like a wrong key."""
+    class StoreDecrypter(pubkey.EnvelopeKeyDecrypter):
+        def __init__(self, cert, store):
+            self._cert, self._store = cert, store
+
+        @property
+        def cert(self):
+            return self._cert
+
+        def decrypt(self, encrypted_key, algo_params):
+            name = algo_params["algorithm"].native
+            if name == "rsaes_pkcs1v15":
+                return self._store.decrypt(encrypted_key)
+            if name == "rsaes_oaep":
+                params = algo_params["parameters"]
+                if params["mask_gen_algorithm"]["parameters"]["algorithm"].native != \
+                        params["hash_algorithm"]["algorithm"].native:
+                    raise NotImplementedError("OAEP with different hashes")
+                return self._store.decrypt(encrypted_key, params["hash_algorithm"]["algorithm"].native)
+            raise NotImplementedError(name)
+
+    return StoreDecrypter
+
+
+def store_keys() -> list[Key]:
+    """Keys of the Windows certificate store (CurrentUser\\My) usable here: RSA certificates with a private
+    key. Windows decrypts with them, so no password is asked. Empty when there are none or not on Windows."""
+    from asn1crypto import x509
+    from core import winstore
+    out = []
+    for sc in winstore.certificates():
+        try:
+            cert = x509.Certificate.load(sc.der)
+            if cert.public_key.algorithm == "rsa":
+                out.append(Key("", cert, None, sc))
+        except Exception:
+            continue
+    return out
+
+
+def remember_key(path: str, password: str) -> bool:
+    """Import a .pfx into the Windows certificate store, so later files open without its password.
+    False if Windows refused (the file still opened)."""
+    from core import winstore
+    try:
+        winstore.import_pfx(path, password)
+        return True
+    except (winstore.WinStoreError, OSError, ValueError):
+        return False
 
 
 def cert_name(cert) -> str:
@@ -233,7 +293,7 @@ def decrypt(path: str, key: Key, fast: bool = True) -> bytes:
         sh = r.security_handler
         if not isinstance(sh, pubkey.PubKeySecurityHandler):
             raise CertError(tr("cert.err_not_pubsec"))
-        cred = pubkey.SimpleEnvelopeKeyDecrypter(cert=key.cert, private_key=key.private_key)
+        cred = key.credential(pubkey)
         try:
             ok = r.decrypt_pubkey(cred).status != pubkey.AuthStatus.FAILED
         except Exception:      # e.g. a key type pyHanko can't use for this file's recipients
@@ -297,7 +357,7 @@ def attachment(path: str, name: str, key: Key) -> bytes:
     reader, _, pubkey = _pyhanko()
     with open(path, "rb") as f:
         r = reader.PdfFileReader(io.BytesIO(f.read()))
-    cred = pubkey.SimpleEnvelopeKeyDecrypter(cert=key.cert, private_key=key.private_key)
+    cred = key.credential(pubkey)
     try:
         ok = r.decrypt_pubkey(cred).status != pubkey.AuthStatus.FAILED
     except Exception:

@@ -18,6 +18,16 @@ from core.document import CertificateRequired, DocumentError, PdfDocument
 from core.i18n import set_language, tr
 from tests.test_editing import make_pdf
 
+_real_store_keys = pubsec.store_keys
+
+
+def setUpModule():
+    pubsec.store_keys = lambda: []          # the user's own Windows certificates stay out of the tests
+
+
+def tearDownModule():
+    pubsec.store_keys = _real_store_keys
+
 PFX_PASSWORD = "test"
 
 
@@ -380,6 +390,56 @@ class WindowTest(unittest.TestCase):
                 self.assertTrue(win.open_path(second))               # Bob's key is reused
                 self.assertEqual(len(asked), 3)
                 self.assertEqual(win.view.document().page_count, 3)
+            finally:
+                for v in win.views():
+                    v.document().history.clear()
+                win.close()
+
+
+class StoreTest(unittest.TestCase):
+    """Keys kept by Windows (core.winstore): a .pfx imported into an in-memory store (key never persisted)
+    decrypts like the .pfx itself; the window tries store keys before asking, and the dialog's "remember"
+    answer adds the .pfx to Windows (replaced here: the user's store is never touched)."""
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows certificate store")
+    def test_store_key_opens(self):
+        from asn1crypto import x509
+        from core import winstore
+        with tempfile.TemporaryDirectory() as folder:
+            ids = Ids(folder)
+            keys = {}
+            for name in ("alice", "carol"):
+                with open(ids.pfx(name), "rb") as f:
+                    sc = winstore.memory_certificates(f.read(), PFX_PASSWORD)[0]
+                keys[name] = pubsec.Key("", x509.Certificate.load(sc.der), None, sc)
+            doc = PdfDocument(ids.locked, keys["alice"])
+            try:
+                self.assertEqual(doc.page_count, 3)
+            finally:
+                doc.close()
+            with self.assertRaises(CertificateRequired):
+                PdfDocument(ids.locked, keys["carol"])
+
+    def test_window_uses_store_and_remembers(self):
+        from PySide6.QtWidgets import QApplication
+        from app.main_window import MainWindow
+        from app.settings import Settings
+        QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as folder:
+            ids = Ids(folder)
+            win = MainWindow(Settings(os.path.join(folder, "s.ini")))
+            remembered = []
+            win.remember_certificate = lambda pfx, pw: remembered.append((pfx, pw))
+            win.ask_certificate = lambda *a, **k: (ids.pfx("bob"), PFX_PASSWORD, True)
+            try:
+                self.assertTrue(win.open_path(ids.locked))
+                self.assertEqual(remembered, [(ids.pfx("bob"), PFX_PASSWORD)])
+                self.assertTrue(win.settings.cert_remember())
+                win.close_tab(0)
+                win._cert_keys.clear()
+                win._store_keys = [ids.key("alice")]           # stands in for a key found in Windows
+                win.ask_certificate = lambda *a, **k: self.fail("asked for a certificate")
+                self.assertTrue(win.open_path(ids.locked))
             finally:
                 for v in win.views():
                     v.document().history.clear()
