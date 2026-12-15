@@ -33,10 +33,12 @@ app/single_instance.py  hand files to running windows: one named pipe per instan
 app/main_window.py      menus, toolbar, status bar, tabs (one PageView per document), open (multiple)/D&D/recent files/password
 app/chrome.py           ChromeMixin for MainWindow: ☰ menu button + hidden menu bar (Alt shows it; View > Menu Bar keeps it shown), status bar off by default (messages as a notice), full screen (F11)
 app/icons.py            drawn toolbar icons: view modes (`mode_icon`: continuous / single / two pages), zoom in/out (`zoom_icon`: magnifier +/-), fit width/page (`fit_icon`: page with ↔ / ↕), ☰ (`menu_icon`), slideshow / full screen (`slideshow_icon`, `fullscreen_icon`), recent files (`recent_icon`)
+app/ask_ai.py           AiMixin for MainWindow (session 17): AI menu/toolbar button, copies a prompt and opens an AI web site
 app/printing.py         printing (session 9): QPrintDialog, page range, renders pages to a QPrinter (lazy import)
 app/annotate.py         AnnotateMixin for MainWindow: highlighter and text tools/colors, add/move/edit/delete, light refresh, page context menu
 app/settings.py         QSettings wrapper (20 recent files, last page per file, window geometry, fit mode, language). Tests use Settings(ini_path)
 core/document.py        PdfDocument: open, password, sources (merging), page sizes, outline, render (RGB buffer), reopen(), editing, save(), export_pages()
+core/ai.py              Ask AI (session 17): default AI sites, tasks, prompt text, address check (no network)
 core/layout.py          row grouping and page rectangles per view mode (continuous/single/two pages)
 core/page_ops.py        PageRef page list, edit commands (rotate/delete/move/insert), History (Undo/Redo, modified flag)
 core/search.py          search (SearchJob thread, per-tab SearchState) and text extraction
@@ -52,11 +54,12 @@ ui/page_view.py         PageView: Layout → request only visible rows (+2 rows 
 ui/render_worker.py     background render thread (opens its own copy of the document, 'page' before 'thumb')
 ui/thumbnail_panel.py   thumbnails (lazy render, max 300 loaded, multi-select, context menu, drag to reorder) / ui/outline_panel.py outline / ui/search_panel.py search tab of the side panel (Ctrl+F)
 ui/attachment_panel.py  attachments tab of the side panel (session 15): list, double-click / context menu saves one
+app/auto_paste.py       Ask AI: sends Ctrl+V to the browser once the AI site is open (ctypes, safety checks)
 ui/slideshow.py         slideshow (session 12.6): full-screen window, one fitted page at a time
 ui/start_page.py        StartPage (`MainWindow.empty`, shown with no document): up to 20 recent files in a scrolling list with Clear List (click opens; missing ones grayed out) above the open/drop hint
 ui/dialogs/             dialogs (password_dialog, note_dialog, protect_dialog: Save with Password, watermark_dialog,
                         cert_dialog: .pfx + password, recipients_dialog: Encrypt with Certificates,
-                        identity_dialog: Create Certificate)
+                        identity_dialog: Create Certificate, ai_dialog: Ask AI and the list of AI sites)
 resources/fonts/        NanumGothic-Regular.ttf (note font) + OFL.txt, NotoSans-Regular.ttf (fallback) + NotoSans-OFL.txt; bundle all
 resources/yolong_pdf.ico app/window/installer icon, made by tools/make_icon.py: page + red "PDF" band + the bird's head cut out of resources/brand/yolong_icon_1024.png (below 48 px: compact layout, head on top, "PDF" band below)
 resources/brand/       yolong_icon_1024.png: the Yolong character, also shown (128 px) in the About box (`MainWindow.about_box()`); bundled
@@ -559,6 +562,28 @@ tests/                  unittest
   written; `winstore.memory_certificates()` imports a .pfx into an in-memory store (`PKCS12_NO_PERSIST_KEY`;
   needs `CRYPT_ACQUIRE_CACHE_FLAG` to reach the key) to test the real Windows decryption.
 
+- Ask AI (session 17): AI menu, toolbar button (drop-down = the same QMenu) and, with selected text, the page context
+  menu: summarize, ask, translate, explain, key facts. The app **sends nothing**: `ask_ai()` copies a prompt plus the
+  document text to the clipboard and opens the chosen site in the default browser (`QDesktopServices`); the user
+  pastes it (Ctrl+V, Enter) with their own free or paid account. **Why not an API**: consumer subscriptions can't
+  be used from other programs, and family users won't create and pay for API keys (a possible later step, off by
+  default). **Why not `?q=` in the address**: only some sites take it, some send at once, long text doesn't fit and
+  it would stay in the browser history. Sites: ChatGPT, Gemini, Claude, Copilot (`ai.SERVICES`); the user's edited
+  list replaces them (`Settings.ai_services()`, ServicesDialog; only http(s) addresses, `clean_url`).
+  `AiDialog`: task, question, answer language (translation remembers its own), site, what to send (selection / all /
+  current / selected thumbnails / range / the file itself). Characters are counted in 20 ms steps by a 0 ms timer;
+  above `ai.LONG` a warning. "The file itself" (scans) copies only the instructions and shows the file in Explorer
+  to drag into the chat. Text comes from `page_text()` with `[p.N]` markers so answers can name pages; unsaved notes
+  are not included. Selected text skips the dialog once its task was confirmed there before (`done` in
+  `Settings.ai()`); "Choose Options..." always shows it. Questions and text are never stored. The prompt is in
+  the UI language (`prompt.*` strings; the user reads it before sending), the answer in the language chosen. **Paste Automatically** (AI menu, default on, the user's choice):
+  `app/auto_paste.py` sends Ctrl+A, then Ctrl+V (`SendInput`; Ctrl+A because
+  the sites restore an unsent draft and the new prompt was added to it), never Enter, only while the window in front is a known browser
+  (`BROWSERS`) whose title names the service or its site, unchanged for `SETTLE_S` 3 s, with no key/button held and
+  the clipboard still ours; after `TIMEOUT_S` 25 s (or a login page) the status bar notice asks for Ctrl+V
+  instead. No message otherwise (a topmost notice over the browser was tried and removed at the user's request). Not used with "the file itself". A custom site needs a name that appears in its page title.
+  Tests replace `run_ai_dialog`, `ask_ai_services`, `open_ai_site`, `reveal_file`.
+
 ## Known bugs / fixes (session 13)
 - Render worker: `set_document()` clears `_current`; otherwise a page being rendered for the old generation
   made `request()` skip the same page for the new one (a new highlight/note stayed invisible until scrolling).
@@ -594,3 +619,4 @@ tests/                  unittest
 | 13 | Bug fixes from real use and a code review (see "Known bugs / fixes"); renamed to "Yolong PDF Reader"; v1.0.0 released | ✅ Done |
 | 14 | Thumbnail size (Ctrl+wheel / context menu, not saved); Save with Password (AES-256, or remove a password); images → PDF (open/insert png, jpg, ... fitted to A4); night mode; option (off by default) to reopen a file at its last page (and hand-set zoom), remembered for 100 files; toolbar buttons for continuous / single / two pages (drawn icons, same actions as View menu); zoom in/out buttons show a magnifier +/- icon, fit width/page a page with ↔ / ↕; checked toolbar buttons light gray (`TOOLBAR_STYLE` in app/main_window.py); full screen reading mode (F11); slideshow, full screen and recent files (drop-down after Open) toolbar buttons; text and image watermark (color, opacity, angle, pages, live preview); open .hwp 5 documents (text and tables, no Hancom Office needed); search in the side panel with a result list (page + context, click to go); files opened from Explorer: an open file goes to its window, others to the current window or a new one (View menu); start page lists up to 10 recent files above the open/drop hint; compact window: ☰ Menu button with hidden menu bar (Alt shows it, View > Menu Bar to keep it), tab bar only for 2+ documents (shown always since session 15), status bar off by default | ✅ Done |
 | 15 | Certificate security (pyHanko, lazy): ① open PubSec files with a .pfx + password (keys reused per window, clear errors), Save keeps the recipients; ② encrypted attachments only; ③ encrypt for recipients' certificates; ④ create a self-signed certificate | ① done; ② done (attachments panel, attachments-only encryption: read and save attachments, document not savable); ③ done (File > Encrypt with Certificates: recipients + own certificate, print/copy/edit permissions); ④ done (File > Create Certificate: self-signed .pfx + .cer); ⑤ done (keys in the Windows certificate store open files without a password; dialog option adds a .pfx there) |
+| 17 | Ask AI through web sites (clipboard + browser, no API, no network access by the app): summarize, ask, translate, explain, key facts; ChatGPT, Gemini, Claude, Copilot and the user's own sites | ✅ Done |

@@ -469,4 +469,5 @@ class AnnotateMixin:
         m.addMenu(self.color_menu)
         m.addAction(self.a_text)
         m.addMenu(self.text_color_menu)
+        self._add_ai_context(m)
         m.exec(gpos)

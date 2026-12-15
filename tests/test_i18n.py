@@ -80,7 +80,7 @@ class WindowLanguageTest(unittest.TestCase):
     def test_english(self):
         self.settings.set_language("en")
         self.win = MainWindow(self.settings)
-        self.assertEqual(self.menus(), ["&File", "&Edit", "&Page", "&Annotate", "&View", "&Go", "&Help"])
+        self.assertEqual(self.menus(), ["&File", "&Edit", "&Page", "&Annotate", "A&I", "&View", "&Go", "&Help"])
         self.assertEqual(self.win.a_open.text(), "&Open...")
         self.assertTrue(self.win.lang_actions["en"].isChecked())
 

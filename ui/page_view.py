@@ -229,6 +229,9 @@ class PageView(QAbstractScrollArea):
             self._selection, self._all = None, {}
             self.viewport().update()
 
+    def has_selection(self) -> bool:
+        return self._all is not None or self._selection is not None
+
     def selected_text(self) -> str:
         if not self._doc:
             return ""

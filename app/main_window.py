@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDockWidget, QF
                                QStackedWidget, QStyle, QTabWidget, QToolButton, QWidget)
 
 from app.annotate import AnnotateMixin
+from app.ask_ai import AiMixin
 from app.chrome import ChromeMixin
 from app.icons import fit_icon, fullscreen_icon, mode_icon, recent_icon, slideshow_icon, zoom_icon
 from app.settings import Settings, system_language
@@ -80,7 +81,8 @@ QToolButton:pressed { background: #c8c8c8; border-color: #9a9a9a; }
 QToolButton[popupMode="1"] { padding-right: 16px; }
 QToolButton::menu-button { width: 14px; border: none; border-left: 1px solid transparent; }
 QToolButton::menu-button:hover { border-left-color: #9a9a9a; }
-QToolButton#menu_button::menu-indicator, QToolButton#recent_button::menu-indicator { image: none; width: 0; }
+QToolButton#menu_button::menu-indicator, QToolButton#recent_button::menu-indicator,
+QToolButton#ai_button::menu-indicator { image: none; width: 0; }
 """
 
 
@@ -101,7 +103,7 @@ def plain_text(text: str) -> str:
     return re.sub(r"\(&\w\)", "", text).replace("&", "").rstrip(".").strip()
 
 
-class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
+class MainWindow(AnnotateMixin, AiMixin, ChromeMixin, QMainWindow):
     def __init__(self, settings: Settings | None = None):
         super().__init__()
         self.settings = settings or Settings()
@@ -356,6 +358,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
                   self.a_watermark, self.a_remove_watermark, None, self.a_delete):
             m.addSeparator() if a is None else m.addAction(a)
         self._build_annot_menu(mb)
+        self._build_ai_menu(mb)
         m = mb.addMenu(tr("menu.view"))
         for a in (self.a_zoom_in, self.a_zoom_out, self.a_actual, None,
                   self.a_fit_width, self.a_fit_page, None, *self.mode_actions.values(),
@@ -428,6 +431,7 @@ class MainWindow(AnnotateMixin, ChromeMixin, QMainWindow):
         tb.addAction(self.a_slideshow)
         tb.addAction(self.a_fullscreen)
         self._add_annot_toolbar(tb)
+        self._add_ai_button(tb)
         self._tidy_toolbar(tb)
         tb.setStyleSheet(TOOLBAR_STYLE)
 

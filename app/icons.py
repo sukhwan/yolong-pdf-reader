@@ -4,7 +4,7 @@ fit width / fit page (a page with a horizontal / vertical two-headed arrow), the
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 
 from core.layout import MODE_CONTINUOUS, MODE_SINGLE, MODE_TWO
 
@@ -173,5 +173,26 @@ def recent_icon() -> QIcon:
     p.setPen(QPen(LINE, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
     p.drawLine(QPointF(21.5, 21.5), QPointF(21.5, 17))            # hands
     p.drawLine(QPointF(21.5, 21.5), QPointF(25, 21.5))
+    p.end()
+    return QIcon(pm)
+
+
+def ai_icon() -> QIcon:
+    """Ask AI: a speech bubble with the letters AI."""
+    pm = QPixmap(SIZE, SIZE)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    bubble = QPainterPath()
+    bubble.addRoundedRect(QRectF(2.5, 4, 27, 19), 5, 5)
+    tail = QPainterPath()
+    tail.addPolygon(QPolygonF([QPointF(8, 21), QPointF(8, 29), QPointF(16, 21)]))
+    p.setPen(QPen(LINE, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.setBrush(QColor("white"))
+    p.drawPath(bubble.united(tail))
+    p.setPen(QPen(LINE, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.drawPolyline([QPointF(8.5, 18.5), QPointF(12.5, 8.5), QPointF(16.5, 18.5)])     # A
+    p.drawLine(QPointF(10, 15.2), QPointF(15, 15.2))
+    p.drawLine(QPointF(22, 8.5), QPointF(22, 18.5))                                   # I
     p.end()
     return QIcon(pm)

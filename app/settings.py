@@ -7,6 +7,8 @@ import sys
 
 from PySide6.QtCore import QByteArray, QSettings
 
+from core import ai
+
 MAX_RECENT = 20       # all on the start page; the File menu shows the first 10
 MAX_POSITIONS = 100   # files whose last page/zoom is remembered
 ORG = APP = "Yolong PDF Reader"
@@ -206,6 +208,35 @@ class Settings:
 
     def set_watermark(self, spec: dict) -> None:
         self._s.setValue("annot/watermark", json.dumps(spec, ensure_ascii=False))
+
+    def ai(self) -> dict:
+        """Ask AI: last service, task and languages, and the tasks confirmed once; {} if none or unreadable.
+        Questions and document text are never stored."""
+        try:
+            d = json.loads(str(self._s.value("ai/last", "") or "{}"))
+        except ValueError:
+            return {}
+        return d if isinstance(d, dict) else {}
+
+    def set_ai(self, spec: dict) -> None:
+        self._s.setValue("ai/last", json.dumps(spec, ensure_ascii=False))
+
+    def ai_autopaste(self) -> bool:
+        return self._bool("ai/autopaste", True)
+
+    def set_ai_autopaste(self, on: bool) -> None:
+        self._s.setValue("ai/autopaste", bool(on))
+
+    def ai_services(self) -> list[tuple[str, str]]:
+        """AI sites (name, address): the user's list, else the defaults."""
+        try:
+            rows = json.loads(str(self._s.value("ai/services", "") or "[]"))
+        except ValueError:
+            rows = []
+        return ai.clean_services(rows)
+
+    def set_ai_services(self, services) -> None:
+        self._s.setValue("ai/services", json.dumps([list(s) for s in services], ensure_ascii=False))
 
     def menu_bar(self) -> bool:
         return self._bool("view/menu_bar", False)

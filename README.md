@@ -12,6 +12,9 @@ A lightweight, ad-free PDF viewer for Windows.
 - Annotations: highlighter, text notes (Korean, Latin and Cyrillic fonts included), delete or recolor existing annotations
 - Print what you see, including unsaved edits (Ctrl+P)
 - Convert to PNG/JPEG, Word (docx), Excel (tables) and PowerPoint (page images)
+- Ask AI: summarize, translate, explain or ask about a document with your own ChatGPT, Gemini, Claude or Copilot
+  account (free or paid), or any AI site you add. The app copies the prompt, opens the site in your browser and
+  pastes it there (can be turned off); you check it and press Enter. The app itself makes no connection. No API key needed
 - UI in Korean, English, Japanese, Simplified/Traditional Chinese, German, French, Spanish, Russian and Mongolian (follows the system language; change it in View › Language)
 
 ## Install
