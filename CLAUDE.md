@@ -40,6 +40,7 @@ app/settings.py         QSettings wrapper (20 recent files, last page per file, 
 core/document.py        PdfDocument: open, password, sources (merging), page sizes, outline, render (RGB buffer), reopen(), editing, save(), export_pages()
 core/ai.py              Ask AI (session 17): default AI sites, tasks, prompt text, address check (no network)
 core/links.py           links of a page (session 19): list, resolve targets, which addresses may be opened
+core/stamps.py          stamp pictures (session 19): image file → upright PNG, background transparent, margin cut off
 core/signatures.py      electronic signatures (session 19): is the file signed, so that saving would break it?
 core/layout.py          row grouping and page rectangles per view mode (continuous/single/two pages)
 core/page_ops.py        PageRef page list, edit commands (rotate/delete/move/insert), History (Undo/Redo, modified flag)
@@ -56,6 +57,8 @@ ui/page_view.py         PageView: Layout → request only visible rows (+2 rows 
 ui/render_worker.py     background render thread (opens its own copy of the document, 'page' before 'thumb')
 ui/thumbnail_panel.py   thumbnails (lazy render, max 300 loaded, multi-select, context menu, drag to reorder) / ui/outline_panel.py outline / ui/search_panel.py search tab of the side panel (Ctrl+F)
 ui/attachment_panel.py  attachments tab of the side panel (session 15): list, double-click / context menu saves one
+app/stamp.py            StampMixin for MainWindow (session 19): Page > Stamp or Signature Image, recent pictures
+ui/stamp_tool.py        StampToolMixin for PageView: pick, move and resize a stamp with the mouse
 app/capture.py          CaptureMixin for MainWindow (session 18): capture a rectangle of a page to the clipboard / a PNG
 app/links.py            LinkMixin for MainWindow (session 19): follow a clicked link (page / web after a question)
 app/auto_paste.py       Ask AI: sends Ctrl+V to the browser once the AI site is open (ctypes, safety checks)
@@ -626,6 +629,16 @@ tests/                  unittest
   `PageView._fresh` draws finished strokes over the old page image until the new render arrives: no flicker while
   writing. Hit tests follow the line (`Ink.contains`, `_ink_boxes` for Ink annotations of the file), so a click inside a
   drawn circle doesn't hit it.
+- Stamp and signature pictures (session 19): `ImageStamp(center, image, size, rotate)` in `PageRef.annots`, written as page
+  content like notes (`CONTENT`), so fixed once saved. Not an electronic signature. `stamps.prepare()` runs once, when the
+  picture is chosen: EXIF orientation, at most ~1000 px, background → transparent (paper brightness = most frequent light
+  value; pictures that already have transparency are left alone), margin cut off; the annotation holds only that PNG.
+  Only in the Page menu (`stamp_menu`), not in the toolbar (the user's choice: rarely used); Esc leaves the tool.
+  `TOOL_STAMP`: a click on a free place adds one and picks it (frame with handles); a click beside a picked stamp only
+  lets go. Delete is taken with ShortcutOverride, else the window's "delete pages" shortcut would run. `Settings.stamps()`:
+  paths and last sizes of 6 pictures, no image data. Tests replace `ask_stamp_path()`.
+- `_render_copy()` copies form fields too (`widgets=True`, session 19): before, the fields of a page with a note, watermark,
+  stamp or edited annotation vanished on screen and in print (never in the saved file).
 
 ## Known bugs / fixes (session 13)
 - Render worker: `set_document()` clears `_current`; otherwise a page being rendered for the old generation
@@ -683,3 +696,4 @@ tests/                  unittest
 | 19.2 | Warning before saving an electronically signed PDF | ✅ Done |
 | 19.3 | Underline and strikeout (next to the highlighter) | ✅ Done |
 | 19.4 | Pen: free drawing with color and width | ✅ Done |
+| 19.5 | Stamp and signature pictures: place, move, resize; form fields no longer vanish next to notes | ✅ Done |

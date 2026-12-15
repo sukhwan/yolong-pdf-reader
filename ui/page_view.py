@@ -18,6 +18,7 @@ Design: "layout -> request only visible pages -> background render -> LRU cache"
 - Capture tool (session 18): TOOL_CAPTURE drags a rectangle on one page, captureRequested(page, start, end).
 - Pen (session 19): TOOL_PEN collects the points of a drag (_stroke) and emits inkRequested(page, points). Finished
   strokes stay in _fresh and are drawn over the old page image until the new render arrives, so nothing flickers.
+- Stamp tool (session 19): TOOL_STAMP, see ui/stamp_tool.py.
 - Links (session 19): with the select and hand tools a link shows a pointing hand and a tooltip; a click (press and
   release without moving) emits linkClicked(page, link), a drag from a link selects text or pans as usual.
 - Single-page view: only one page is laid out, but the vertical scroll bar covers the whole document (SingleScroll).
@@ -38,6 +39,7 @@ from core import links
 from core.i18n import tr
 from core.layout import MODE_CONTINUOUS, MODE_SINGLE, Layout, SingleScroll, fit_zoom, make_rows
 from core.search import SearchState
+from ui.stamp_tool import StampToolMixin
 
 FIT_NONE, FIT_WIDTH, FIT_PAGE = "none", "width", "page"
 ZOOM_MIN, ZOOM_MAX = 0.1, 6.4
@@ -54,6 +56,7 @@ HIT_CUR = QColor(255, 120, 0, 130)     # current match
 TOOL_SELECT, TOOL_HAND, TOOL_HIGHLIGHT, TOOL_TEXT = "select", "hand", "highlight", "text"
 TOOL_CAPTURE = "capture"
 TOOL_PEN = "pen"
+TOOL_STAMP = "stamp"
 PEN_STEP = 3       # pixels between the points kept of a pen stroke (closer ones only follow the pixel grid)
 LINK_TOOLS = (TOOL_SELECT, TOOL_HAND)
 CLICK_MOVE = 4     # pixels: moving further than this from the press is a drag, not a click on a link
@@ -131,11 +134,14 @@ class PixmapCache:
         return img.width() * img.height() * 4
 
 
-class PageView(QAbstractScrollArea):
+class PageView(StampToolMixin, QAbstractScrollArea):
     pageChanged = Signal(int)      # from 0
     zoomChanged = Signal(float)    # 1.0 = 100%
     fitModeChanged = Signal(str)
     inkRequested = Signal(int, object)                # page, points of a pen stroke (display points)
+    stampRequested = Signal(int, object)             # page, where to put a new stamp (display point)
+    stampChanged = Signal(int, int, object, bool)    # page, annotation index, new display rect, resized
+    stampDeleteRequested = Signal(int, int)          # page, annotation index
     highlightRequested = Signal(int, object, object)   # page, drag start, drag end (display points)
     textRequested = Signal(int, object, object)        # page, press, release (display points)
     captureRequested = Signal(int, object, object)     # page, drag start, drag end (display points)
@@ -222,6 +228,7 @@ class PageView(QAbstractScrollArea):
             return
         self._sizes = self._doc.page_sizes()
         self._selection = self._all = None     # page numbers may have changed
+        self._picked = None
         self._cancel_drag()
         self._cache.clear()
         self._stale.clear()
@@ -247,6 +254,7 @@ class PageView(QAbstractScrollArea):
         """Forget a text/note drag in progress (its page changed or left the layout)."""
         self._drag, self._preview, self._note_box, self._note_start = None, [], None, None
         self._stroke, self._link_press = [], None
+        self._stamp_drag = self._stamp_box = None
 
     def set_night(self, on: bool) -> None:
         self._night = bool(on)
@@ -258,6 +266,7 @@ class PageView(QAbstractScrollArea):
     def set_tool(self, tool: str, color: QColor | None = None, width: float = 1.0, cursor=None) -> None:
         """cursor: a QCursor to use instead of the tool's usual shape."""
         self._tool_cursor = cursor
+        self._picked = None
         self._tool = tool
         if color is not None:
             self._tool_color = QColor(color)
@@ -273,7 +282,8 @@ class PageView(QAbstractScrollArea):
             return
         shape = {TOOL_SELECT: Qt.CursorShape.IBeamCursor, TOOL_HAND: Qt.CursorShape.OpenHandCursor,
                  TOOL_HIGHLIGHT: Qt.CursorShape.IBeamCursor, TOOL_TEXT: Qt.CursorShape.CrossCursor,
-                 TOOL_CAPTURE: Qt.CursorShape.CrossCursor, TOOL_PEN: Qt.CursorShape.CrossCursor}
+                 TOOL_CAPTURE: Qt.CursorShape.CrossCursor, TOOL_PEN: Qt.CursorShape.CrossCursor,
+                 TOOL_STAMP: Qt.CursorShape.CrossCursor}
         self.viewport().setCursor(shape.get(self._tool, Qt.CursorShape.ArrowCursor))
 
     def link_at(self, pos: QPointF):
@@ -774,6 +784,7 @@ class PageView(QAbstractScrollArea):
                 p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
             p.drawRect(rect.adjusted(-0.5, -0.5, 0.5, 0.5))
         self._paint_hits(p, shown, sx, sy)
+        self._paint_stamp_frame(p)
         if self._drag and self._note_box:
             box = self._match_rect(self._drag[0], self._note_box).translated(-sx, -sy)
             capture = self._tool == TOOL_CAPTURE
@@ -862,6 +873,10 @@ class PageView(QAbstractScrollArea):
         left = event.button() == Qt.MouseButton.LeftButton
         link = self.link_at(event.position()) if left else None
         self._link_press = (event.position(), link) if link else None
+        if self._tool == TOOL_STAMP and left and self._doc:
+            event.accept()
+            self._stamp_press(event.position())
+            return
         if self._tool == TOOL_HAND and left and self._doc:
             self._pan = (event.position(), self.horizontalScrollBar().value(), self._voffset())
             self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
@@ -886,6 +901,13 @@ class PageView(QAbstractScrollArea):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
+        if self._tool == TOOL_STAMP and self._doc:
+            event.accept()
+            if self._stamp_drag is not None:
+                self._stamp_move(event.position())
+            elif not event.buttons():
+                self._stamp_cursor(event.position())
+            return
         if self._link_press is not None:
             if (event.position() - self._link_press[0]).manhattanLength() <= CLICK_MOVE:
                 event.accept()
@@ -939,6 +961,10 @@ class PageView(QAbstractScrollArea):
         return super().viewportEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
+        if self._stamp_drag is not None and event.button() == Qt.MouseButton.LeftButton:
+            event.accept()
+            self._stamp_release(event.position())
+            return
         if self._link_press is not None and event.button() == Qt.MouseButton.LeftButton:
             hit = self._link_press[1]
             self._pan = None
@@ -1042,6 +1068,9 @@ class PageView(QAbstractScrollArea):
         v = self.verticalScrollBar()
         if not self._doc:
             return super().keyPressEvent(event)
+        if self._stamp_key(key):
+            event.accept()
+            return
         if key in (Qt.Key.Key_PageDown, Qt.Key.Key_Space):
             v.triggerAction(v.SliderAction.SliderPageStepAdd)
         elif key == Qt.Key.Key_PageUp:

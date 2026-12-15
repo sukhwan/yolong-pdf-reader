@@ -18,6 +18,7 @@ A lightweight, ad-free PDF viewer for Windows.
 - Certificate security: open PDFs encrypted for your certificate (a .pfx file or the Windows certificate store),
   encrypt a PDF for other people's certificates, create your own certificate, save file attachments
 - Page editing: rotate, delete, move, insert other PDFs or blank pages, extract pages, undo/redo
+- Stamp and signature pictures (Page menu): click to place, drag to move or resize; the white background of a photo becomes transparent
 - Annotations: highlighter, underline, strikeout, pen (free drawing), text notes (Korean, Latin and Cyrillic fonts included), delete or recolor existing annotations
 - Text and image watermarks
 - Capture: drag over part of a page to copy it as a sharp picture (300 dpi), optionally saved as PNG too

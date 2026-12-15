@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import pymupdf
 
 from core import annotations, hwp, links, pubsec, signatures
-from core.annotations import (WATERMARKS, AnnotCmd, FileEdit, Highlight, ImageWatermark, PagesAnnotCmd, TextNote,
+from core.annotations import (WATERMARKS, AnnotCmd, FileEdit, Highlight, ImageStamp, ImageWatermark, PagesAnnotCmd, TextNote,
                               Watermark)
 from core.formats import IMAGE_EXTS
 from core.i18n import tr
@@ -684,6 +684,48 @@ class PdfDocument:
         return self._replace_note(index, k, lambda n: n._replace(text=text.rstrip(), size=float(size)),
                                   "cmd.edit_note")
 
+    # --- Stamp and signature pictures (session 19; annotations.ImageStamp in PageRef.annots) ---
+    def add_stamp(self, index: int, pt, image: bytes, side: float) -> list[int]:
+        """Put image (a PNG from core.stamps) on page index, centered on pt (display points) but inside the page;
+        side = its longer side in points. It becomes the last annotation of the page."""
+        ref = self.pages[index]
+        iw, ih = annotations.image_size(image)
+        pw, ph = self.page_size(index)
+        scale = min(side / max(iw, ih), pw / iw, ph / ih)
+        w, h = iw * scale, ih * scale
+        x = min(max(pt[0], w / 2), pw - w / 2)
+        y = min(max(pt[1], h / 2), ph - h / 2)
+        (center,) = self._to_source(ref, ((x, y),))
+        stamp = ImageStamp(tuple(center), image, (w, h), self._rotation(ref))
+        return self.execute(AnnotCmd(index, ref.annots + (stamp,), "cmd.stamp"))
+
+    def is_stamp(self, index: int, k: int) -> bool:
+        return 0 <= index < len(self.pages) and 0 <= k < len(self.pages[index].annots) and isinstance(
+            self.pages[index].annots[k], ImageStamp)
+
+    def stamp_at(self, index: int, pt) -> int:
+        """Index of the topmost unsaved stamp under pt (display points), or -1."""
+        ref = self.pages[index]
+        if not any(isinstance(a, ImageStamp) for a in ref.annots):
+            return -1
+        (p,) = self._to_source(ref, (pt,))
+        return next((k for k in range(len(ref.annots) - 1, -1, -1)
+                     if isinstance(ref.annots[k], ImageStamp) and ref.annots[k].contains(*p)), -1)
+
+    def set_stamp_rect(self, index: int, k: int, rect, key: str = "cmd.move_stamp") -> list[int]:
+        """Move or resize stamp k to rect (display points)."""
+        if not self.is_stamp(index, k):
+            raise ValueError(tr("err.no_target"))
+        ref = self.pages[index]
+        x0, y0, x1, y1 = rect
+        stamp = ref.annots[k]
+        size = (x1 - x0, y1 - y0)
+        if (self._rotation(ref) - stamp.rotate) % 180:      # the page was turned after the stamp was added
+            size = size[::-1]
+        (center,) = self._to_source(ref, (((x0 + x1) / 2, (y0 + y1) / 2),))
+        stamp = stamp._replace(center=tuple(center), size=size)
+        return self.execute(AnnotCmd(index, ref.annots[:k] + (stamp,) + ref.annots[k + 1:], key))
+
     # --- Watermarks (session 14; Watermark in PageRef.annots, one per page) ---
     def make_watermark(self, index: int, text: str, size: float, color, opacity: float,
                        angle: int) -> Watermark:
@@ -832,7 +874,7 @@ class PdfDocument:
         return isinstance(self.pages[index].annots[k], TextNote)
 
     def note_rect(self, index: int, k: int) -> tuple[float, float, float, float]:
-        """Display rectangle of annotation k (a note)."""
+        """Display rectangle of annotation k (a note or stamp)."""
         ref = self.pages[index]
         return tuple(pymupdf.Rect(ref.annots[k].rect()) * self._matrix(ref))
 
@@ -873,7 +915,7 @@ class PdfDocument:
                 tmp.new_page(width=ref.size[0], height=ref.size[1])
             else:
                 tmp.insert_pdf(self._docs[ref.source], from_page=ref.src, to_page=ref.src,
-                               links=False, annots=True, widgets=False)
+                               links=False, annots=True, widgets=True)
             annotations.apply(tmp, [(0, ref.annots)])
             pix = tmp.load_page(0).get_pixmap(matrix=pymupdf.Matrix(scale, scale).prerotate(ref.rot),
                                               alpha=False)

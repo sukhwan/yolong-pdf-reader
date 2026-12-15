@@ -171,6 +171,10 @@ class ChromeMixin:
             self.end_capture()
             event.accept()
             return
+        if key == Qt.Key.Key_Escape and self.a_stamp.isChecked():      # no toolbar button shows that tool
+            self.set_select_tool()
+            event.accept()
+            return
         if key == Qt.Key.Key_Escape and self.is_full_screen():
             self.set_full_screen(False)
             event.accept()

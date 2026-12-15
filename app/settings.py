@@ -47,6 +47,7 @@ def remove_old_key(software: QSettings, org: str) -> None:
     if empty:
         software.remove(org)
         software.sync()
+MAX_STAMPS = 6           # recently used stamp pictures
 
 
 class Settings:
@@ -292,6 +293,28 @@ class Settings:
     def set_pen(self, color: str, width: str) -> None:
         self._s.setValue("annot/pen_color", color)
         self._s.setValue("annot/pen_width", width)
+
+    # --- Stamps ---
+    def stamps(self) -> list[tuple[str, float]]:
+        """Recently used stamp pictures: (path, longer side in points), newest first. Only the paths are kept."""
+        try:
+            found = json.loads(str(self._s.value("annot/stamps", "") or "[]"))
+            return [(str(p), float(side)) for p, side in found]
+        except (ValueError, TypeError):
+            return []
+
+    def add_stamp(self, path: str, side: float) -> None:
+        """Put path first (also to store a new size)."""
+        key = os.path.normcase(path)
+        rest = [(p, s) for p, s in self.stamps() if os.path.normcase(p) != key]
+        self._s.setValue("annot/stamps", json.dumps([(path, side)] + rest[:MAX_STAMPS - 1], ensure_ascii=False))
+
+    def stamp_clear(self) -> bool:
+        """Make the white background of stamp pictures transparent."""
+        return str(self._s.value("annot/stamp_clear", "true")).lower() != "false"
+
+    def set_stamp_clear(self, on: bool) -> None:
+        self._s.setValue("annot/stamp_clear", bool(on))
 
     # --- Text notes ---
     def text_color(self) -> str:

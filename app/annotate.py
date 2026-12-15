@@ -24,7 +24,7 @@ from core.annotations import (COLORS, DEFAULT_COLOR, DEFAULT_PEN_WIDTH, DEFAULT_
                               HIGHLIGHT, LINE_TYPES, MARK_KINDS, PEN_WIDTHS, STRIKEOUT, TEXT_COLORS, UNDERLINE,
                               AnnotCmd)
 from core.i18n import tr
-from ui.page_view import TOOL_CAPTURE, TOOL_HAND, TOOL_HIGHLIGHT, TOOL_PEN, TOOL_SELECT, TOOL_TEXT
+from ui.page_view import TOOL_CAPTURE, TOOL_HAND, TOOL_HIGHLIGHT, TOOL_PEN, TOOL_SELECT, TOOL_STAMP, TOOL_TEXT
 
 LINE_COLORS = {k: TEXT_COLORS[k] for k in ("red", "blue", "green", "black")}    # underline, strikeout and pen
 MOVE_MIN = 2.0     # a text-tool drag shorter than this (points) is a click
@@ -249,6 +249,7 @@ class AnnotateMixin:
             self.text_color_actions[key] = a
         self._show_text_color()
         self.doc_actions.append(self.a_text)
+        self._build_stamp_actions()
 
     def _build_pen_actions(self):
         color, width = self.settings.pen()
@@ -307,6 +308,7 @@ class AnnotateMixin:
         view.contextRequested.connect(
             lambda page, pt, gpos, v=view: v is self.view and self._page_context(page, pt, gpos))
         self._connect_links(view)
+        self._connect_stamp(view)
         view.pressed.connect(lambda: setattr(self, "_thumbs_last", False))
         self._apply_tool(view)
 
@@ -350,7 +352,7 @@ class AnnotateMixin:
     def _tool_actions(self):
         return ((TOOL_SELECT, self.a_select), (TOOL_HAND, self.a_hand),
                 (TOOL_HIGHLIGHT, self.a_highlight), (TOOL_PEN, self.a_pen), (TOOL_TEXT, self.a_text),
-                (TOOL_CAPTURE, self.a_capture))
+                (TOOL_STAMP, self.a_stamp), (TOOL_CAPTURE, self.a_capture))
 
     def _apply_tool(self, view):
         tool = next((t for t, a in self._tool_actions() if a.isChecked()), TOOL_SELECT)
@@ -644,6 +646,8 @@ class AnnotateMixin:
             m.addAction(tr("act.delete_note"), lambda: self.delete_note(page, k))
             m.addSeparator()
         elif k >= 0:
+            if self.doc.is_stamp(page, k):
+                m.addAction(tr("act.edit_stamp"), lambda: self.edit_stamp(page, k))
             kind = getattr(self.doc.pages[page].annots[k], "kind", HIGHLIGHT)
             m.addAction(tr(f"act.delete_{kind}"), lambda: self.delete_highlight(page, k))
             m.addSeparator()

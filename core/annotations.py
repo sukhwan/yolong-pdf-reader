@@ -330,7 +330,31 @@ class ImageWatermark(NamedTuple):
         return False
 
 
+class ImageStamp(NamedTuple):
+    """A stamp or signature picture (session 19), placed, moved and resized with the mouse."""
+    center: tuple[float, float]    # unrotated source page coordinates
+    image: bytes                   # finished PNG (core.stamps.prepare)
+    size: tuple[float, float]      # width, height of the upright picture (points)
+    rotate: int = 0                # total page rotation when added, so it stands upright there
+    kind: str = "stamp"
+
+    def rect(self) -> Rect:
+        """Bounding box in unrotated source page coordinates."""
+        return _picture_rect(self.center, self.size, self.rotate)
+
+    def contains(self, x: float, y: float) -> bool:
+        x0, y0, x1, y1 = self.rect()
+        return x0 <= x <= x1 and y0 <= y <= y1
+
+
+def _picture_rect(center, size, rotate: int) -> Rect:
+    w, h = size[::-1] if rotate % 180 else size
+    x, y = center
+    return (x - w / 2, y - h / 2, x + w / 2, y + h / 2)
+
+
 WATERMARKS = (Watermark, ImageWatermark)
+CONTENT = (TextNote, ImageStamp) + WATERMARKS      # written as page content, in the order of PageRef.annots
 WM_MAX_PIXELS = 2000               # longer image side is halved until it fits (keeps files small)
 _wm_pix: dict = {}
 
@@ -371,18 +395,19 @@ def wm_pixmap(data: bytes, opacity: float):
 
 def _write_image_watermark(sp, w, xrefs: dict) -> None:
     """Image centered on w.center; the same image and opacity is stored once per scratch document."""
-    import pymupdf
-    dw, dh = w.size
-    if w.rotate % 180:
-        dw, dh = dh, dw
-    x, y = w.center
-    r = pymupdf.Rect(x - dw / 2, y - dh / 2, x + dw / 2, y + dh / 2)
+    r = _picture_rect(w.center, w.size, w.rotate)
     key = (hash(w.image), len(w.image), round(w.opacity, 3))
     # rotate turns the picture inside r so it stands upright on the rotated page
     if key in xrefs:
         sp.insert_image(r, xref=xrefs[key], rotate=w.rotate % 360)
     else:
         xrefs[key] = sp.insert_image(r, pixmap=wm_pixmap(w.image, w.opacity), rotate=w.rotate % 360)
+
+
+def _write_stamp(sp, s, xrefs: dict) -> None:
+    key = (hash(s.image), len(s.image))
+    how = {"xref": xrefs[key]} if key in xrefs else {"stream": s.image}
+    xrefs[key] = sp.insert_image(s.rect(), rotate=s.rotate % 360, **how)
 
 
 def auto_size(text: str, width: float, height: float, angle: int) -> float:
@@ -556,7 +581,7 @@ def add_to_page(page, annots) -> list:
 
 def needs_copy(annots) -> bool:
     """Notes and file edits can't be undone on the in-memory page: draw such pages from a scratch copy."""
-    return any(isinstance(a, (TextNote, FileEdit) + WATERMARKS) for a in annots)
+    return any(isinstance(a, (FileEdit,) + CONTENT) for a in annots)
 
 
 def _edit_file_annots(page, edits) -> None:
@@ -581,7 +606,7 @@ def apply(doc, items) -> None:
             if edits:
                 _edit_file_annots(doc.load_page(i), edits)
             add_to_page(doc.load_page(i), annots)
-            ns = [a for a in annots if isinstance(a, (TextNote,) + WATERMARKS)]
+            ns = [a for a in annots if isinstance(a, CONTENT)]
             if ns:
                 notes.append((i, ns))
     if notes:
@@ -618,6 +643,8 @@ def _write_notes(doc, items) -> None:
                     _write_watermark(sp, n)
                 elif isinstance(n, ImageWatermark):
                     _write_image_watermark(sp, n, xrefs)
+                elif isinstance(n, ImageStamp):
+                    _write_stamp(sp, n, xrefs)
                 else:
                     _write_note(sp, n, used)
         scratch.subset_fonts()
