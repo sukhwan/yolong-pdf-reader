@@ -40,6 +40,7 @@ app/settings.py         QSettings wrapper (20 recent files, last page per file, 
 core/document.py        PdfDocument: open, password, sources (merging), page sizes, outline, render (RGB buffer), reopen(), editing, save(), export_pages()
 core/ai.py              Ask AI (session 17): default AI sites, tasks, prompt text, address check (no network)
 core/links.py           links of a page (session 19): list, resolve targets, which addresses may be opened
+core/signatures.py      electronic signatures (session 19): is the file signed, so that saving would break it?
 core/layout.py          row grouping and page rectangles per view mode (continuous/single/two pages)
 core/page_ops.py        PageRef page list, edit commands (rotate/delete/move/insert), History (Undo/Redo, modified flag)
 core/search.py          search (SearchJob thread, per-tab SearchState) and text extraction
@@ -607,6 +608,13 @@ tests/                  unittest
   mail links always show the full address and the real host (`ask_open_link`, replaced in tests with `open_link`);
   links that start a program or open another file are never followed (`links.web_address()`: http, https, mailto).
 
+- Signed PDFs (session 19): every save rewrites the file, so it breaks an electronic signature. `MainWindow.save()` asks
+  first (`confirm_signed()`, replaced in tests): Save as New File (default) / Save Anyway / Cancel, or only Save Anyway /
+  Cancel when it goes to another file. `PdfDocument.signed()` → `core/signatures.py`: a form field with `/V /ByteRange`
+  whose gap is still `<...>` in the file on disk. **Why that test**: empty signature fields and signatures already broken
+  by an earlier save don't count (no repeated warning). Nothing is verified. Save As suggests `<name>_edited.pdf`.
+  Extract, Convert and Encrypt with Certificates write new files and don't warn.
+
 ## Known bugs / fixes (session 13)
 - Render worker: `set_document()` clears `_current`; otherwise a page being rendered for the old generation
   made `request()` skip the same page for the new one (a new highlight/note stayed invisible until scrolling).
@@ -660,3 +668,4 @@ tests/                  unittest
 | 18.5 | Capture part of a page (clipboard, optional PNG file); included in v1.1.0 (released again) | ✅ Done |
 | 19 | Code review of the whole program: six bug fixes (see "Code review fixes") | ✅ Done |
 | 19.1 | Links on a page: click to go to the target, web/mail addresses after a question | ✅ Done |
+| 19.2 | Warning before saving an electronically signed PDF | ✅ Done |

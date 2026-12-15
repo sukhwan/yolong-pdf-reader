@@ -1053,9 +1053,34 @@ class MainWindow(AnnotateMixin, AiMixin, CaptureMixin, ChromeMixin, LinkMixin, Q
     def ask_save_path(self, view) -> str | None:
         """Path for Save As. Replaced in tests."""
         # always a .pdf name: a converted .hwpx is saved as a new PDF
-        base = os.path.splitext(view.document().path)[0] + ".pdf"
+        doc = view.document()
+        # a signed file gets another name, so the signed original is not replaced by just pressing Enter
+        base = os.path.splitext(doc.path)[0] + ("_edited" if doc.signed() else "") + ".pdf"
         path, _ = QFileDialog.getSaveFileName(self, tr("dlg.save_as"), base, tr("filter.pdf"))
         return path or None
+
+    def signed_question(self, view, replace: bool) -> tuple[QMessageBox, dict]:
+        """The box of confirm_signed() and its buttons -> answers."""
+        box = QMessageBox(QMessageBox.Icon.Warning, APP_NAME,
+                          tr("msg.signed_replace" if replace else "msg.signed_copy", name=view.document().name),
+                          parent=self)
+        R, answers = QMessageBox.ButtonRole, {}
+        if replace:
+            answers[box.addButton(tr("btn.save_new"), R.AcceptRole)] = "new"
+        answers[box.addButton(tr("btn.save_anyway"), R.DestructiveRole if replace else R.AcceptRole)] = "save"
+        cancel = box.addButton(tr("btn.cancel"), R.RejectRole)
+        answers[cancel] = "cancel"
+        box.setDefaultButton(next(iter(answers)))
+        box.setEscapeButton(cancel)
+        return box, answers
+
+    def confirm_signed(self, view, replace: bool) -> str:
+        """Before saving breaks an electronic signature: 'save' / 'new' (Save As; only when the signed file itself
+        would be replaced) / 'cancel'. Replaced in tests."""
+        self.show_tab(self.tabs.indexOf(view))
+        box, answers = self.signed_question(view, replace)
+        box.exec()
+        return answers.get(box.clickedButton(), "cancel")
 
     def _maybe_save(self, view) -> bool:
         doc = view.document()
@@ -1213,9 +1238,11 @@ class MainWindow(AnnotateMixin, AiMixin, CaptureMixin, ChromeMixin, LinkMixin, Q
         self.statusBar().showMessage(tr("status.saved", path=target), 5000)
         return True
 
-    def save(self, view=None, path: str | None = None, password: str | None = None) -> bool:
+    def save(self, view=None, path: str | None = None, password: str | None = None,
+             signed_ok: bool = False) -> bool:
         """Save the document of view (default: current tab) to path (default: the original file).
-        password: None keeps the file's protection, "" removes it, other text encrypts with it (AES-256)."""
+        password: None keeps the file's protection, "" removes it, other text encrypts with it (AES-256).
+        signed_ok: the user already agreed to lose the file's electronic signature."""
         view = view or self.view
         if view is None:
             return False
@@ -1230,6 +1257,13 @@ class MainWindow(AnnotateMixin, AiMixin, CaptureMixin, ChromeMixin, LinkMixin, Q
             return False
         if self._warn_used_elsewhere(target, view):
             return False
+        if not signed_ok and not doc.attachments_locked and doc.signed():     # locked: save() refuses anyway
+            answer = self.confirm_signed(view, os.path.normcase(target) == os.path.normcase(doc.path))
+            if answer == "new":
+                path = self.ask_save_path(view)
+                return bool(path) and self.save(view, path, password, signed_ok=True)
+            if answer != "save":
+                return False
         from core.document import DocumentError
         active = view is self._active
         self.statusBar().showMessage(tr("status.saving"))

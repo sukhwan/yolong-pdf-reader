@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import pymupdf
 
-from core import annotations, hwp, links, pubsec
+from core import annotations, hwp, links, pubsec, signatures
 from core.annotations import (WATERMARKS, AnnotCmd, FileEdit, Highlight, ImageWatermark, PagesAnnotCmd, TextNote,
                               Watermark)
 from core.formats import IMAGE_EXTS
@@ -113,6 +113,10 @@ class PdfDocument:
     def has_password(self) -> bool:
         """True if the file needed a password to open (the one entered is kept for reopen() and saving)."""
         return bool(self._password)
+
+    def signed(self) -> bool:
+        """True if the file holds an electronic signature that save() would break (core.signatures)."""
+        return not self.converted and signatures.has_signature(self._doc, self.path)
 
     @property
     def converted(self) -> bool:

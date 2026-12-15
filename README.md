@@ -13,6 +13,7 @@ A lightweight, ad-free PDF viewer for Windows.
 - Links: click to go to the linked page; web and mail addresses are shown before they open in your browser or mail program
 - Slideshow (F5), full screen reading (F11) and night mode
 - Images (PNG, JPEG, BMP, GIF, TIFF) open as A4 pages and can be saved as PDF
+- Electronically signed PDFs: a warning before saving would make the signature invalid
 - Password-protected PDFs: open them, set a password or remove it
 - Certificate security: open PDFs encrypted for your certificate (a .pfx file or the Windows certificate store),
   encrypt a PDF for other people's certificates, create your own certificate, save file attachments
