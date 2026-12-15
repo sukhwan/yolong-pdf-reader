@@ -64,7 +64,6 @@ STRINGS = {
     "act.select_all": "Выделить &всё",
     "act.select": "&Выделение текста",
     "act.hand": "&Рука",
-    "status.copied": "Выделенный текст скопирован",
     "act.capture": "Снимок области",
     "act.capture_save": "Также сохранять снимки в файл",
     "status.capture_hint": "Выделите мышью область для снимка (Esc — отмена)",

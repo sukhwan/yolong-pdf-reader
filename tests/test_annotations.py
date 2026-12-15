@@ -2,13 +2,14 @@
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pymupdf
-from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMenu
 
 from core import annotations
 from core.annotations import COLORS, AnnotCmd, Highlight, select_rects, select_span, span_text
@@ -359,6 +360,23 @@ class WindowHighlightTest(test_editing.EditingTest):
         make_pdf(other, 2)
         self.assertTrue(self.win.open_path(other))
         self.assertEqual(self.win.view.tool(), "highlight")
+
+    def test_context_menu_copies_the_selection(self):
+        shown = []
+
+        class Menu(QMenu):          # patching QMenu.exec itself has no effect: the real menu would wait for a click
+            def exec(self, *_):
+                shown.append(self.actions())
+
+        with mock.patch("app.annotate.QMenu", Menu):
+            self.win._page_context(0, (300, 300), QPoint(0, 0))
+            self.view.select_all()
+            self.win._page_context(0, (300, 300), QPoint(0, 0))
+        self.assertNotIn(self.win.a_copy, shown[0])
+        self.assertIs(shown[1][0], self.win.a_copy)
+        QApplication.clipboard().clear()
+        shown[1][0].trigger()
+        self.assertIn("page 1 marker", QApplication.clipboard().text())
 
 
 for _name in [n for n in dir(test_editing.EditingTest) if n.startswith("test_")]:

@@ -64,7 +64,6 @@ STRINGS = {
     "act.select_all": "すべて選択(&A)",
     "act.select": "テキスト選択(&S)",
     "act.hand": "手のひらツール(&A)",
-    "status.copied": "選択したテキストをコピーしました",
     "act.capture": "キャプチャ",
     "act.capture_save": "キャプチャをファイルにも保存",
     "status.capture_hint": "キャプチャする範囲をドラッグしてください (Esc: キャンセル)",

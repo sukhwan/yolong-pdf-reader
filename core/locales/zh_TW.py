@@ -64,7 +64,6 @@ STRINGS = {
     "act.select_all": "全選(&A)",
     "act.select": "選取文字(&S)",
     "act.hand": "手形工具(&A)",
-    "status.copied": "已複製選取的文字",
     "act.capture": "擷取",
     "act.capture_save": "同時將擷取畫面儲存為檔案",
     "status.capture_hint": "拖曳選取要擷取的區域（Esc：取消）",

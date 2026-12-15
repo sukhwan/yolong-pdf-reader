@@ -248,10 +248,7 @@ class AnnotateMixin:
 
     def copy_selection(self) -> bool:
         view = self.view
-        if view is None or not view.copy_selection():
-            return False
-        self.statusBar().showMessage(tr("status.copied"), 3000)
-        return True
+        return view is not None and view.copy_selection()
 
     def set_text_color(self, key: str) -> None:
         """Choosing a color also turns the text tool on."""
@@ -454,6 +451,9 @@ class AnnotateMixin:
 
     def _page_context(self, page: int, pt, gpos) -> None:
         m = QMenu(self)
+        if self.view.has_selection():
+            m.addAction(self.a_copy)
+            m.addSeparator()
         k = self.doc.annot_at(page, pt)
         if k >= 0 and self.doc.is_note(page, k):
             m.addAction(tr("act.edit_note"), lambda: self.edit_note(page, k))

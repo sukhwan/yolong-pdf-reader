@@ -64,7 +64,6 @@ STRINGS = {
     "act.select_all": "Seleccion&ar todo",
     "act.select": "&Seleccionar texto",
     "act.hand": "Herramienta &mano",
-    "status.copied": "Texto seleccionado copiado",
     "act.capture": "Capturar",
     "act.capture_save": "Guardar también las capturas en un archivo",
     "status.capture_hint": "Arrastre sobre el área que desea capturar (Esc: cancelar)",

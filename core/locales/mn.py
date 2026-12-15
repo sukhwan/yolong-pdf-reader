@@ -64,7 +64,6 @@ STRINGS = {
     "act.select_all": "&Бүгдийг сонгох",
     "act.select": "Текст &сонгох",
     "act.hand": "&Гар хэрэгсэл",
-    "status.copied": "Сонгосон текстийг хууллаа",
     "act.capture": "Зураг авах",
     "act.capture_save": "Авсан зургийг файлд бас хадгалах",
     "status.capture_hint": "Зураг авах хэсгийг чирж сонгоно уу (Esc: цуцлах)",
