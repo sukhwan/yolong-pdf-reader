@@ -196,3 +196,21 @@ def ai_icon() -> QIcon:
     p.drawLine(QPointF(22, 8.5), QPointF(22, 18.5))                                   # I
     p.end()
     return QIcon(pm)
+
+
+def capture_icon() -> QIcon:
+    """A dashed selection rectangle with a small camera at its lower right corner."""
+    pm = QPixmap(SIZE, SIZE)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QPen(LINE, 2, Qt.PenStyle.DashLine))
+    p.drawRect(QRectF(3, 4, 22, 18))
+    p.setPen(QPen(LINE, 1.6))
+    p.setBrush(QColor("white"))
+    p.drawRect(QRectF(16, 13, 5, 4))                             # viewfinder bump
+    p.drawRoundedRect(QRectF(11, 16, 19, 13), 2, 2)              # body
+    p.setBrush(QColor("#0078d7"))
+    p.drawEllipse(QPointF(20.5, 22.5), 3.8, 3.8)                 # lens
+    p.end()
+    return QIcon(pm)

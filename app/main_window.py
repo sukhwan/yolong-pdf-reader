@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDockWidget, QF
 
 from app.annotate import AnnotateMixin
 from app.ask_ai import AiMixin
+from app.capture import CaptureMixin
 from app.chrome import ChromeMixin
 from app.icons import fit_icon, fullscreen_icon, mode_icon, recent_icon, slideshow_icon, zoom_icon
 from app.settings import Settings, system_language
@@ -103,7 +104,7 @@ def plain_text(text: str) -> str:
     return re.sub(r"\(&\w\)", "", text).replace("&", "").rstrip(".").strip()
 
 
-class MainWindow(AnnotateMixin, AiMixin, ChromeMixin, QMainWindow):
+class MainWindow(AnnotateMixin, AiMixin, CaptureMixin, ChromeMixin, QMainWindow):
     def __init__(self, settings: Settings | None = None):
         super().__init__()
         self.settings = settings or Settings()
@@ -131,6 +132,7 @@ class MainWindow(AnnotateMixin, AiMixin, ChromeMixin, QMainWindow):
         self._build_side_panel()
         self._build_actions()
         self._build_annot_actions()
+        self._build_capture_actions()
         self.thumbs.set_context_actions([self.a_rot_left, self.a_rot_right, None,
                                          self.a_move_up, self.a_move_down, None,
                                          self.a_insert_pdf, self.a_insert_blank, self.a_extract, self.a_watermark,
@@ -349,7 +351,8 @@ class MainWindow(AnnotateMixin, AiMixin, ChromeMixin, QMainWindow):
         m.addSeparator()
         m.addAction(self.a_exit)
         m = mb.addMenu(tr("menu.edit"))
-        for a in (self.a_undo, self.a_redo, None, self.a_copy, self.a_select_all, None, self.a_find, self.a_find_next,
+        for a in (self.a_undo, self.a_redo, None, self.a_copy, self.a_select_all, None,
+                  self.a_capture, self.a_capture_save, None, self.a_find, self.a_find_next,
                   self.a_find_prev):
             m.addSeparator() if a is None else m.addAction(a)
         m = mb.addMenu(tr("menu.page"))

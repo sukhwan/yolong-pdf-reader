@@ -20,7 +20,7 @@ from core import annotations
 from core.annotations import (COLORS, DEFAULT_COLOR, DEFAULT_TEXT_COLOR, DEFAULT_TEXT_SIZE, TEXT_COLORS,
                               AnnotCmd)
 from core.i18n import tr
-from ui.page_view import TOOL_HAND, TOOL_HIGHLIGHT, TOOL_SELECT, TOOL_TEXT
+from ui.page_view import TOOL_CAPTURE, TOOL_HAND, TOOL_HIGHLIGHT, TOOL_SELECT, TOOL_TEXT
 
 MOVE_MIN = 2.0     # a text-tool drag shorter than this (points) is a click
 
@@ -172,12 +172,15 @@ class AnnotateMixin:
             if isinstance(btn, QToolButton):
                 btn.setMenu(menu)
                 btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        tb.addAction(self.a_capture)
 
     def _connect_annot(self, view):
         view.highlightRequested.connect(
             lambda page, a, b, v=view: v is self.view and self.add_highlight(page, a, b))
         view.textRequested.connect(
             lambda page, a, b, v=view: v is self.view and self._text_click(page, a, b))
+        view.captureRequested.connect(
+            lambda page, a, b, v=view: v is self.view and self.capture(page, a, b))
         view.contextRequested.connect(
             lambda page, pt, gpos, v=view: v is self.view and self._page_context(page, pt, gpos))
         view.pressed.connect(lambda: setattr(self, "_thumbs_last", False))
@@ -199,7 +202,8 @@ class AnnotateMixin:
 
     def _tool_actions(self):
         return ((TOOL_SELECT, self.a_select), (TOOL_HAND, self.a_hand),
-                (TOOL_HIGHLIGHT, self.a_highlight), (TOOL_TEXT, self.a_text))
+                (TOOL_HIGHLIGHT, self.a_highlight), (TOOL_TEXT, self.a_text),
+                (TOOL_CAPTURE, self.a_capture))
 
     def _apply_tool(self, view):
         tool = next((t for t, a in self._tool_actions() if a.isChecked()), TOOL_SELECT)

@@ -198,6 +198,13 @@ class Settings:
     def set_night(self, on: bool) -> None:
         self._s.setValue("view/night", bool(on))
 
+    def capture_save(self) -> bool:
+        """Page captures: also save a PNG file (off: clipboard only)."""
+        return self._bool("capture/save", False)
+
+    def set_capture_save(self, on: bool) -> None:
+        self._s.setValue("capture/save", bool(on))
+
     def watermark(self) -> dict:
         """Last watermark settings (text, size, color, opacity, angle); {} if none or unreadable."""
         try:

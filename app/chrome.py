@@ -167,6 +167,10 @@ class ChromeMixin:
 
     def keyPressEvent(self, event):
         key = event.key()
+        if key == Qt.Key.Key_Escape and self.a_capture.isChecked():
+            self.end_capture()
+            event.accept()
+            return
         if key == Qt.Key.Key_Escape and self.is_full_screen():
             self.set_full_screen(False)
             event.accept()

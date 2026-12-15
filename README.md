@@ -18,6 +18,7 @@ A lightweight, ad-free PDF viewer for Windows.
 - Page editing: rotate, delete, move, insert other PDFs or blank pages, extract pages, undo/redo
 - Annotations: highlighter, text notes (Korean, Latin and Cyrillic fonts included), delete or recolor existing annotations
 - Text and image watermarks
+- Capture: drag over part of a page to copy it as a sharp picture (300 dpi), optionally saved as PNG too
 - Print what you see, including unsaved edits (Ctrl+P)
 - Convert to PNG/JPEG, Word (docx), Excel (tables) and PowerPoint (page images)
 - Ask AI: summarize, translate, explain or ask about a document with your own ChatGPT, Gemini, Claude or Copilot

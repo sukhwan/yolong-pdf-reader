@@ -15,6 +15,7 @@ Design: "layout -> request only visible pages -> background render -> LRU cache"
   starts on a note previews the moved box (the window decides: add, edit or move).
 - Select and hand tools (session 12.5): TOOL_SELECT (the default) drags a text selection that stays on screen
   until the next click; selected_text()/copy_selection() give its text (Ctrl+C). TOOL_HAND drags the page around.
+- Capture tool (session 18): TOOL_CAPTURE drags a rectangle on one page, captureRequested(page, start, end).
 - Single-page view: only one page is laid out, but the vertical scroll bar covers the whole document (SingleScroll).
   So never use the bar's value as the content offset: _voffset() / _set_voffset() work in every view mode.
 """
@@ -44,6 +45,8 @@ NIGHT = QColor(0xE0, 0xE0, 0xE0)
 HIT = QColor(255, 220, 0, 90)          # search match
 HIT_CUR = QColor(255, 120, 0, 130)     # current match
 TOOL_SELECT, TOOL_HAND, TOOL_HIGHLIGHT, TOOL_TEXT = "select", "hand", "highlight", "text"
+TOOL_CAPTURE = "capture"
+CAPTURE = QColor(0, 120, 215)
 SELECTION = QColor(0, 120, 215, 70)    # text selection of the select tool
 ACTIVE_BUDGET = 192 * 1024 * 1024
 INACTIVE_BUDGET = 16 * 1024 * 1024   # inactive tab: keep only a few recently viewed pages (instant switch)
@@ -112,6 +115,7 @@ class PageView(QAbstractScrollArea):
     fitModeChanged = Signal(str)
     highlightRequested = Signal(int, object, object)   # page, drag start, drag end (display points)
     textRequested = Signal(int, object, object)        # page, press, release (display points)
+    captureRequested = Signal(int, object, object)     # page, drag start, drag end (display points)
     contextRequested = Signal(int, object, QPoint)     # page, point (display points), global position
     pressed = Signal()             # any mouse press on the page area (Select All: the page view is in use again)
 
@@ -224,7 +228,8 @@ class PageView(QAbstractScrollArea):
         self._drag, self._preview, self._note_box = None, [], None
         self._selection = self._pan = self._all = None
         shape = {TOOL_SELECT: Qt.CursorShape.IBeamCursor, TOOL_HAND: Qt.CursorShape.OpenHandCursor,
-                 TOOL_HIGHLIGHT: Qt.CursorShape.IBeamCursor, TOOL_TEXT: Qt.CursorShape.CrossCursor}
+                 TOOL_HIGHLIGHT: Qt.CursorShape.IBeamCursor, TOOL_TEXT: Qt.CursorShape.CrossCursor,
+                 TOOL_CAPTURE: Qt.CursorShape.CrossCursor}
         self.viewport().setCursor(shape.get(tool, Qt.CursorShape.ArrowCursor))
         self.viewport().update()
 
@@ -677,9 +682,13 @@ class PageView(QAbstractScrollArea):
             p.drawRect(rect.adjusted(-0.5, -0.5, 0.5, 0.5))
         self._paint_hits(p, shown, sx, sy)
         if self._drag and self._note_box:
-            p.setPen(QPen(self._tool_color, 1, Qt.PenStyle.DashLine))
+            box = self._match_rect(self._drag[0], self._note_box).translated(-sx, -sy)
+            capture = self._tool == TOOL_CAPTURE
+            if capture:
+                p.fillRect(box, SELECTION)
+            p.setPen(QPen(CAPTURE if capture else self._tool_color, 1, Qt.PenStyle.DashLine))
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRect(self._match_rect(self._drag[0], self._note_box).translated(-sx, -sy))
+            p.drawRect(box)
         if self._drag and self._preview:
             c = QColor(self._tool_color)
             c.setAlpha(110)
@@ -732,7 +741,7 @@ class PageView(QAbstractScrollArea):
         if self._tool == TOOL_SELECT and left and (self._selection is not None or self._all is not None):
             self._selection = self._all = None
             self.viewport().update()
-        if self._tool in (TOOL_SELECT, TOOL_HIGHLIGHT, TOOL_TEXT) and left and self._doc:
+        if self._tool in (TOOL_SELECT, TOOL_HIGHLIGHT, TOOL_TEXT, TOOL_CAPTURE) and left and self._doc:
             hit = self.page_at(event.position())
             if hit is not None:
                 self._drag, self._preview, self._note_box = hit, [], None
@@ -761,7 +770,9 @@ class PageView(QAbstractScrollArea):
                 event.accept()
                 return
             b = hit[1]
-            if self._tool == TOOL_TEXT:
+            if self._tool == TOOL_CAPTURE:
+                self._note_box = (min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1]))
+            elif self._tool == TOOL_TEXT:
                 r = self._note_start
                 if r is not None:
                     dx, dy = b[0] - a[0], b[1] - a[1]
@@ -793,7 +804,8 @@ class PageView(QAbstractScrollArea):
                 self._selection = (page, a, b, preview) if preview else None
                 event.accept()
                 return
-            (self.textRequested if self._tool == TOOL_TEXT else self.highlightRequested).emit(page, a, b)
+            {TOOL_TEXT: self.textRequested, TOOL_CAPTURE: self.captureRequested}.get(
+                self._tool, self.highlightRequested).emit(page, a, b)
             event.accept()
             return
         super().mouseReleaseEvent(event)

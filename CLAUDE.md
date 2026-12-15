@@ -54,6 +54,7 @@ ui/page_view.py         PageView: Layout → request only visible rows (+2 rows 
 ui/render_worker.py     background render thread (opens its own copy of the document, 'page' before 'thumb')
 ui/thumbnail_panel.py   thumbnails (lazy render, max 300 loaded, multi-select, context menu, drag to reorder) / ui/outline_panel.py outline / ui/search_panel.py search tab of the side panel (Ctrl+F)
 ui/attachment_panel.py  attachments tab of the side panel (session 15): list, double-click / context menu saves one
+app/capture.py          CaptureMixin for MainWindow (session 18): capture a rectangle of a page to the clipboard / a PNG
 app/auto_paste.py       Ask AI: sends Ctrl+V to the browser once the AI site is open (ctypes, safety checks)
 ui/slideshow.py         slideshow (session 12.6): full-screen window, one fitted page at a time
 ui/start_page.py        StartPage (`MainWindow.empty`, shown with no document): up to 20 recent files in a scrolling list with Clear List (click opens; missing ones grayed out) above the open/drop hint
@@ -588,6 +589,13 @@ tests/                  unittest
   instead. No message otherwise (a topmost notice over the browser was tried and removed at the user's request). Not used with "the file itself". A custom site needs a name that appears in its page title.
   Tests replace `run_ai_dialog`, `ask_ai_services`, `open_ai_site`, `reveal_file`.
 
+- Capture (session 18): toolbar button after the text tool and Edit > Capture; `TOOL_CAPTURE` is a fifth exclusive
+  page tool, but works once (then, or on Esc, the tool used before returns). `PageView.captureRequested(page, a, b)` →
+  `CaptureMixin.capture()`: `PdfDocument.render()` at 300 dpi or the screen zoom, whichever is finer, cropped. **Why not
+  a screen shot**: sharp at any zoom, real colors in night mode, no search marks. Within one page only. Always copied
+  to the clipboard; Edit > Also Save Captures to a File (`Settings.capture_save()`, off by default) also asks for a
+  PNG (`ask_capture_path()`, replaced in tests; `<document>_p3.png`, `_p3_2.png`, ...).
+
 ## Known bugs / fixes (session 13)
 - Render worker: `set_document()` clears `_current`; otherwise a page being rendered for the old generation
   made `request()` skip the same page for the new one (a new highlight/note stayed invisible until scrolling).
@@ -625,3 +633,4 @@ tests/                  unittest
 | 15 | Certificate security (pyHanko, lazy): ① open PubSec files with a .pfx + password (keys reused per window, clear errors), Save keeps the recipients; ② encrypted attachments only; ③ encrypt for recipients' certificates; ④ create a self-signed certificate | ① done; ② done (attachments panel, attachments-only encryption: read and save attachments, document not savable); ③ done (File > Encrypt with Certificates: recipients + own certificate, print/copy/edit permissions); ④ done (File > Create Certificate: self-signed .pfx + .cer); ⑤ done (keys in the Windows certificate store open files without a password; dialog option adds a .pfx there) |
 | 17 | Ask AI through web sites (clipboard + browser, no API, no network access by the app): summarize, ask, translate, explain, key facts; ChatGPT, Gemini, Claude, Copilot and the user's own sites | ✅ Done |
 | 18 | Release v1.1.0 (everything since v1.0.0; 1.0.1 and 1.0.2 were never released): version, README; tag `v1.1.0` → GitHub Release | ✅ Done |
+| 18.5 | Capture part of a page (clipboard, optional PNG file); included in v1.1.0 (released again) | ✅ Done |
