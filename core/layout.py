@@ -72,6 +72,34 @@ class Layout:
         return [p for r in rows for p in self.rows[r]]
 
 
+class SingleScroll:
+    """Scroll bar positions of the single-page view: one bar for the whole document.
+
+    Page i owns the slot starts[i] .. starts[i] + maxes[i] + view_h. The first maxes[i] + 1 positions scroll within
+    the page; the rest (view_h) lead to the next page, so one page step from the end of a page is the next page's top.
+    """
+
+    def __init__(self, heights, view_h: int):
+        self.starts: list[int] = []
+        self.maxes: list[int] = []
+        y = 0
+        for h in heights:
+            m = max(0, round(h - view_h))
+            self.starts.append(y)
+            self.maxes.append(m)
+            y += m + view_h
+        self.maximum = max(0, y - view_h)
+
+    def at(self, value: int) -> tuple[int, int]:
+        """Bar value -> (page, offset within the page). Between two pages the nearer one counts."""
+        i = max(0, bisect_right(self.starts, value) - 1)
+        off = value - self.starts[i]
+        if off > self.maxes[i] and i + 1 < len(self.starts):
+            if self.starts[i + 1] - value < off - self.maxes[i]:
+                return i + 1, 0
+        return i, min(off, self.maxes[i])
+
+
 def fit_zoom(sizes, row: list[int], view_w: float, view_h: float, fit: str,
              margin: int = 12, gap: int = 8) -> float:
     """Zoom that makes row (one row) fit the view. fit: 'width' or 'page'."""

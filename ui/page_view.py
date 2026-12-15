@@ -15,18 +15,20 @@ Design: "layout -> request only visible pages -> background render -> LRU cache"
   starts on a note previews the moved box (the window decides: add, edit or move).
 - Select and hand tools (session 12.5): TOOL_SELECT (the default) drags a text selection that stays on screen
   until the next click; selected_text()/copy_selection() give its text (Ctrl+C). TOOL_HAND drags the page around.
+- Single-page view: only one page is laid out, but the vertical scroll bar covers the whole document (SingleScroll).
+  So never use the bar's value as the content offset: _voffset() / _set_voffset() work in every view mode.
 """
 from __future__ import annotations
 
 import time
 from collections import OrderedDict
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication
 
 from core.i18n import tr
-from core.layout import MODE_CONTINUOUS, MODE_SINGLE, Layout, fit_zoom, make_rows
+from core.layout import MODE_CONTINUOUS, MODE_SINGLE, Layout, SingleScroll, fit_zoom, make_rows
 from core.search import SearchState
 
 FIT_NONE, FIT_WIDTH, FIT_PAGE = "none", "width", "page"
@@ -133,6 +135,9 @@ class PageView(QAbstractScrollArea):
         self._request_timer = QTimer(self, singleShot=True, timeout=self._send_requests)
         self._zoom_time = 0.0
         self._tracking = True      # update the current page from the scroll position
+        self._offset = 0           # single-page view: scroll offset within the page
+        self._scroll_cache = None  # single-page view: (key, SingleScroll)
+        self._wheeling = False     # a wheel event is being passed on to the scroll bar
         self._edge_acc = 0         # single-page view: accumulate wheel at the page edge to decide on turning
         self.search_state = SearchState()   # per-tab search state (managed by SearchBar)
         self._tool = TOOL_SELECT
@@ -148,6 +153,10 @@ class PageView(QAbstractScrollArea):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.viewport().setAutoFillBackground(False)
+        bar = self.verticalScrollBar()
+        bar.actionTriggered.connect(self._on_bar_action)
+        bar.sliderReleased.connect(self._on_bar_released)
+        bar.installEventFilter(self)
 
     # ---------------- Public API ----------------
     def set_document(self, doc) -> None:
@@ -155,7 +164,7 @@ class PageView(QAbstractScrollArea):
         self._selection = self._all = None
         self._cancel_drag()
         self._sizes = doc.page_sizes() if doc else []
-        self._page = 0
+        self._page = self._offset = 0
         self._cache.clear()
         self._stale.clear()
         self._wanted = []
@@ -256,7 +265,7 @@ class PageView(QAbstractScrollArea):
         lay = self._lay()
         ox, oy = self._origin()
         cx = pos.x() + self.horizontalScrollBar().value() - ox
-        cy = pos.y() + self.verticalScrollBar().value() - oy
+        cy = pos.y() + self._voffset() - oy
         cands = [page] if page is not None else lay.pages_in(lay.visible_rows(cy, cy))
         for i in cands:
             if i not in lay.rects:
@@ -336,8 +345,7 @@ class PageView(QAbstractScrollArea):
             self._lay_cache = None
             self._apply_fit()  # pages may differ in size
             self._update_scrollbars()
-            v = self.verticalScrollBar()
-            v.setValue(v.maximum() if at_bottom else 0)
+            self._set_voffset(self._voffset_max() if at_bottom else 0)
         else:
             self._update_scrollbars()
             y = self._lay().rects[index][1]
@@ -375,6 +383,9 @@ class PageView(QAbstractScrollArea):
         if abs(zoom - self._zoom) < 1e-4 or not self._doc:
             self._zoom = zoom
             self._lay_cache = None
+            if self._doc and self._mode == MODE_SINGLE:    # the other pages no longer count at their fitted zoom
+                self._update_scrollbars()
+                self._set_voffset(self._offset)
             self.zoomChanged.emit(zoom)
             return
         vp = self.viewport().rect()
@@ -406,10 +417,10 @@ class PageView(QAbstractScrollArea):
         r = self._match_rect(m.page, m.rect)
         ox, oy = self._origin()
         vp = self.viewport()
-        h, v = self.horizontalScrollBar(), self.verticalScrollBar()
-        sx, sy = h.value() - ox, v.value() - oy
+        h = self.horizontalScrollBar()
+        sx, sy = h.value() - ox, self._voffset() - oy
         if r.top() < sy or r.bottom() > sy + vp.height():
-            v.setValue(round(r.center().y() + oy - vp.height() / 3))
+            self._set_voffset(round(r.center().y() + oy - vp.height() / 3))
         if r.left() < sx or r.right() > sx + vp.width():
             h.setValue(round(r.center().x() + ox - vp.width() / 2))
         if self._mode != MODE_SINGLE and self._page != m.page:
@@ -433,7 +444,7 @@ class PageView(QAbstractScrollArea):
     def _rebuild_rows(self) -> None:
         self._rows = make_rows(self.page_count(), self._mode, self._cover)
         self._row_of = {p: r for r, row in enumerate(self._rows) for p in row}
-        self._lay_cache = None
+        self._lay_cache = self._scroll_cache = None
 
     def _lay(self) -> Layout:
         if self._lay_cache is None:
@@ -467,6 +478,65 @@ class PageView(QAbstractScrollArea):
         if abs(z - self._zoom) > 1e-4:
             self._set_zoom_value(z)
 
+    def _scroll(self) -> SingleScroll:
+        """Single-page view: where each page sits on the scroll bar. With a fit mode every page counts at its own
+        fitted zoom, so the positions don't move when a page of another size is shown."""
+        vp = self.viewport()
+        fit = self._fit != FIT_NONE
+        key = (self._fit, 0 if fit else self._zoom, vp.width(), vp.height())
+        if self._scroll_cache is None or self._scroll_cache[0] != key:
+            zooms = {}             # most documents have only a few page sizes
+            if fit:
+                for size in set(self._sizes):
+                    z = fit_zoom([size], [0], vp.width(), vp.height(), self._fit, MARGIN, GAP)
+                    zooms[size] = max(ZOOM_MIN, min(ZOOM_MAX, z))
+            heights = [s[1] * zooms.get(s, self._zoom) + 2 * MARGIN for s in self._sizes]
+            self._scroll_cache = (key, SingleScroll(heights, max(1, vp.height())))
+        return self._scroll_cache[1]
+
+    def _voffset(self) -> int:
+        """Vertical scroll offset in the laid out content (single-page view: within the page)."""
+        return self._offset if self._mode == MODE_SINGLE else self.verticalScrollBar().value()
+
+    def _voffset_max(self) -> int:
+        if self._mode == MODE_SINGLE and self._doc:
+            return self._scroll().maxes[self._page]
+        return self.verticalScrollBar().maximum()
+
+    def _set_voffset(self, y: int) -> None:
+        """Scroll to y; the single-page view stays on its page."""
+        if self._mode != MODE_SINGLE or not self._doc:
+            self.verticalScrollBar().setValue(y)
+            return
+        self._offset = max(0, min(y, self._voffset_max()))
+        tracking, self._tracking = self._tracking, False
+        self.verticalScrollBar().setValue(self._scroll().starts[self._page] + self._offset)
+        self._tracking = tracking
+        self.viewport().update()
+
+    def _on_bar_action(self, action: int) -> None:
+        """Single-page view: arrow and page steps stop at the page's edge first, the next one turns the page."""
+        if self._mode != MODE_SINGLE or not self._doc:
+            return
+        v = self.verticalScrollBar()
+        act = v.SliderAction
+        step = {act.SliderSingleStepAdd.value: v.singleStep(), act.SliderSingleStepSub.value: -v.singleStep(),
+                act.SliderPageStepAdd.value: v.pageStep(), act.SliderPageStepSub.value: -v.pageStep()}.get(action)
+        if step is None:           # dragging the slider: _track_page() finds the page
+            return
+        s, page, off = self._scroll(), self._page, self._offset
+        if step > 0 and off >= s.maxes[page] and page + 1 < len(s.starts):
+            page, off = page + 1, 0
+        elif step < 0 and off <= 0 and page > 0:
+            page, off = page - 1, s.maxes[page - 1]
+        else:
+            off = max(0, min(off + step, s.maxes[page]))
+        v.setSliderPosition(s.starts[page] + off)
+
+    def _on_bar_released(self) -> None:
+        if self._mode == MODE_SINGLE:
+            self._set_voffset(self._offset)    # released between two pages: move the slider to the page shown
+
     def _update_scrollbars(self) -> None:
         h, v = self.horizontalScrollBar(), self.verticalScrollBar()
         vp = self.viewport()
@@ -476,7 +546,10 @@ class PageView(QAbstractScrollArea):
             return
         lay = self._lay()
         h.setRange(0, max(0, round(lay.width - vp.width())))
-        v.setRange(0, max(0, round(lay.height - vp.height())))
+        tracking, self._tracking = self._tracking, self._tracking and self._mode != MODE_SINGLE
+        v.setRange(0, self._scroll().maximum if self._mode == MODE_SINGLE
+                   else max(0, round(lay.height - vp.height())))
+        self._tracking = tracking
         h.setPageStep(vp.width())
         v.setPageStep(vp.height())
         h.setSingleStep(40)
@@ -487,7 +560,7 @@ class PageView(QAbstractScrollArea):
         lay = self._lay()
         ox, oy = self._origin()
         cx = pt.x() + self.horizontalScrollBar().value() - ox
-        cy = pt.y() + self.verticalScrollBar().value() - oy
+        cy = pt.y() + self._voffset() - oy
         row = lay.rows[lay.row_at(cy)]
         page = min(row, key=lambda p: abs(lay.rects[p][0] + lay.rects[p][2] / 2 - cx))
         x, y, w, h = lay.rects[page]
@@ -501,7 +574,7 @@ class PageView(QAbstractScrollArea):
         x, y, w, h = lay.rects[page]
         ox, oy = self._origin()
         self.horizontalScrollBar().setValue(round(x + fx * w + ox - pt.x()))
-        self.verticalScrollBar().setValue(round(y + fy * h + oy - pt.y()))
+        self._set_voffset(round(y + fy * h + oy - pt.y()))
 
     def _keep_top(self, change) -> None:
         """Keep the content at the top of the view across change() (zoom or size change)."""
@@ -517,8 +590,20 @@ class PageView(QAbstractScrollArea):
         self._tracking = True
 
     def _track_page(self) -> None:
-        """Continuous/two-page view: compute the current page from the scroll position."""
-        if not self._doc or not self._tracking or self._mode == MODE_SINGLE:
+        """Compute the current page (single-page view: and the offset within it) from the scroll position."""
+        if not self._doc or not self._tracking:
+            return
+        if self._mode == MODE_SINGLE:
+            page, self._offset = self._scroll().at(self.verticalScrollBar().value())
+            if page != self._page:
+                self._page = page
+                self._edge_acc = 0
+                self._lay_cache = None
+                self._tracking = False
+                self._apply_fit()          # pages may differ in size
+                self._update_scrollbars()
+                self._tracking = True
+                self.pageChanged.emit(page)
             return
         lay = self._lay()
         v = self.verticalScrollBar()
@@ -565,7 +650,7 @@ class PageView(QAbstractScrollArea):
         lay = self._lay()
         ox, oy = self._origin()
         sx = self.horizontalScrollBar().value() - ox
-        sy = self.verticalScrollBar().value() - oy
+        sy = self._voffset() - oy
         vh = self.viewport().height()
         visible = QRectF(event.rect())
         zkey = self._zoom_key()
@@ -640,7 +725,7 @@ class PageView(QAbstractScrollArea):
         self.pressed.emit()
         left = event.button() == Qt.MouseButton.LeftButton
         if self._tool == TOOL_HAND and left and self._doc:
-            self._pan = (event.position(), self.horizontalScrollBar().value(), self.verticalScrollBar().value())
+            self._pan = (event.position(), self.horizontalScrollBar().value(), self._voffset())
             self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
             event.accept()
             return
@@ -664,7 +749,7 @@ class PageView(QAbstractScrollArea):
             start, h, v = self._pan
             d = event.position() - start
             self.horizontalScrollBar().setValue(round(h - d.x()))
-            self.verticalScrollBar().setValue(round(v - d.y()))
+            self._set_voffset(round(v - d.y()))
             event.accept()
             return
         if self._drag is not None:
@@ -720,12 +805,21 @@ class PageView(QAbstractScrollArea):
             event.accept()
 
     def scrollContentsBy(self, dx: int, dy: int) -> None:
-        self._track_page()
+        if dy or self._mode != MODE_SINGLE:    # zooming moves the horizontal bar before the vertical one is set
+            self._track_page()
         self.viewport().update()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._keep_top(self._apply_fit)
+
+    def eventFilter(self, obj, event) -> bool:
+        """Single-page view: the wheel over the scroll bar works like the wheel over the page."""
+        if (event.type() == QEvent.Type.Wheel and not self._wheeling and self._mode == MODE_SINGLE
+                and not event.modifiers() and obj is self.verticalScrollBar()):
+            self.wheelEvent(event)
+            return True
+        return super().eventFilter(obj, event)
 
     def wheelEvent(self, event) -> None:
         dy = event.angleDelta().y()
@@ -738,8 +832,7 @@ class PageView(QAbstractScrollArea):
                 or event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
             super().wheelEvent(event)
             return
-        v = self.verticalScrollBar()
-        at_end = (dy < 0 and v.value() >= v.maximum()) or (dy > 0 and v.value() <= v.minimum())
+        at_end = (dy < 0 and self._offset >= self._voffset_max()) or (dy > 0 and self._offset <= 0)
         if at_end and dy:
             # after reaching the edge, scrolling one more notch (120) or more turns the page (avoids touchpad mishaps)
             self._edge_acc += dy
@@ -753,24 +846,21 @@ class PageView(QAbstractScrollArea):
             event.accept()
             return
         self._edge_acc = 0
+        start = self._scroll().starts[self._page]
+        self._tracking, self._wheeling = False, True     # stop at the page's edge
         super().wheelEvent(event)
+        self._tracking, self._wheeling = True, False
+        self._set_voffset(self.verticalScrollBar().value() - start)
 
     def keyPressEvent(self, event) -> None:
         key = event.key()
         v = self.verticalScrollBar()
         if not self._doc:
             return super().keyPressEvent(event)
-        single = self._mode == MODE_SINGLE
         if key in (Qt.Key.Key_PageDown, Qt.Key.Key_Space):
-            if single and v.value() >= v.maximum():
-                self.next_page()
-            else:
-                v.triggerAction(v.SliderAction.SliderPageStepAdd)
+            v.triggerAction(v.SliderAction.SliderPageStepAdd)
         elif key == Qt.Key.Key_PageUp:
-            if single and v.value() <= v.minimum() and self._page > 0:
-                self.go_to(self._page - 1, at_bottom=True)
-            else:
-                v.triggerAction(v.SliderAction.SliderPageStepSub)
+            v.triggerAction(v.SliderAction.SliderPageStepSub)
         elif key == Qt.Key.Key_Right and self.horizontalScrollBar().maximum() == 0:
             self.next_page()
         elif key == Qt.Key.Key_Left and self.horizontalScrollBar().maximum() == 0:

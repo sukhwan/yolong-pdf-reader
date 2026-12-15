@@ -4,7 +4,7 @@ A lightweight, ad-free PDF viewer for Windows.
 
 - Fast startup, smooth zooming and page turning; continuous, single-page and two-page views
 - **No network access**: no ads, no telemetry, no auto-update
-- **Views Hangul documents (HWP and HWPX)** — no Hancom Office needed. Text and tables are shown on A4 pages
+- Views Hangul documents (HWP and HWPX) — no Hancom Office needed. Text and tables are shown on A4 pages
   and can be saved as PDF or converted like any PDF. (The original page layout and pictures in .hwp files are not
   reproduced; password-protected and distribution .hwp files can't be opened.)
 - Several documents in tabs, thumbnails and outline (F4), search with a result list (Ctrl+F)

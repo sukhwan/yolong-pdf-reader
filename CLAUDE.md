@@ -106,6 +106,10 @@ tests/                  unittest
 ### PageView notes
 - On open, `page_sizes()` reads every page size (1000 pages ≈ 30 ms). If thousands of pages get slow, estimate and correct lazily.
 - Continuous/two-page: the current page comes from the scroll position (40% down the viewport). Single page: one more wheel notch at the edge → turn the page.
+- Single page: one page is laid out, but the vertical scroll bar covers the whole document (`core.layout.SingleScroll`:
+  bar value ↔ page + offset; each page counts at its own fitted zoom, so the range doesn't change while dragging).
+  **Use `_voffset()`/`_set_voffset()`, never the bar's value, as the content offset.** Arrow/page steps and the wheel
+  stop at the page's edge first; dragging between two pages shows the nearer one.
 - Fit is based on the current page (row). Zoom changes keep the page under the anchor in place.
 - Tabs: one PageView per tab (holds document, page, zoom, fit, view mode). One render worker per window →
   on tab switch `worker.set_document()` bumps the generation and only the current tab gets `set_active(gen)`. Inactive tabs

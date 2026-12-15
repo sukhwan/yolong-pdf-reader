@@ -1,12 +1,19 @@
 """core.layout tests."""
 import unittest
 
-from core.layout import MODE_CONTINUOUS, MODE_SINGLE, MODE_TWO, Layout, fit_zoom, make_rows
+from core.layout import MODE_CONTINUOUS, MODE_SINGLE, MODE_TWO, Layout, SingleScroll, fit_zoom, make_rows
 
 A4 = (595, 842)
 
 
 class RowsTest(unittest.TestCase):
+    def test_single_scroll_maps_the_whole_document(self):
+        s = SingleScroll([1000, 500, 900], 600)      # the second page fits the view
+        self.assertEqual((s.starts, s.maxes, s.maximum), ([0, 1000, 1600], [400, 0, 300], 1900))
+        for value, want in ((0, (0, 0)), (400, (0, 400)), (600, (0, 400)), (800, (1, 0)), (1000, (1, 0)),
+                            (1600, (2, 0)), (1900, (2, 300))):
+            self.assertEqual(s.at(value), want, value)
+
     def test_continuous_and_single(self):
         self.assertEqual(make_rows(3, MODE_CONTINUOUS), [[0], [1], [2]])
         self.assertEqual(make_rows(3, MODE_SINGLE), [[0], [1], [2]])

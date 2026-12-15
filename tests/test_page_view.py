@@ -158,6 +158,108 @@ class PageViewTest(unittest.TestCase):
         v.go_to(10)
         self.assertEqual(list(v._lay().rects), [10])
 
+    def test_single_mode_scroll_bar_covers_the_document(self):
+        v = self.view
+        bar = v.verticalScrollBar()
+        v.set_view_mode(MODE_SINGLE)
+        for fit in (FIT_PAGE, FIT_WIDTH):
+            v.set_fit_mode(fit)
+            v.go_to(0, force=True)
+            self.assertGreaterEqual(bar.maximum(), 299 * v.viewport().height())
+            bar.setValue(bar.maximum() // 2)                 # drag to the middle
+            self.assertIn(v.page(), (149, 150))
+            self.assertEqual(list(v._lay().rects), [v.page()])
+            bar.setValue(bar.maximum())
+            self.assertEqual((v.page(), v._voffset()), (299, v._voffset_max()))
+            bar.setValue(0)
+            self.assertEqual((v.page(), v._voffset()), (0, 0))
+            v.go_to(150)                                     # and the bar follows the page
+            self.assertAlmostEqual(bar.value() / bar.maximum(), 0.5, delta=0.01)
+
+    def test_single_mode_steps_stop_at_the_page_edge(self):
+        v = self.view
+        bar = v.verticalScrollBar()
+        act = bar.SliderAction
+        v.set_view_mode(MODE_SINGLE)
+        v.set_fit_mode(FIT_WIDTH)
+        v.go_to(10)
+        end = v._voffset_max()
+        self.assertGreater(end, 40)
+        bar.triggerAction(act.SliderSingleStepAdd)
+        self.assertEqual((v.page(), v._voffset()), (10, 40))
+        bar.triggerAction(act.SliderPageStepAdd)
+        self.assertEqual((v.page(), v._voffset()), (10, end))
+        bar.triggerAction(act.SliderPageStepAdd)
+        self.assertEqual((v.page(), v._voffset()), (11, 0))
+        bar.triggerAction(act.SliderSingleStepSub)
+        self.assertEqual((v.page(), v._voffset()), (10, end))
+
+    def test_single_mode_wheel(self):
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtGui import QWheelEvent
+
+        def wheel(target, dy):
+            pos = QPointF(5, 5)
+            app.sendEvent(target, QWheelEvent(pos, target.mapToGlobal(pos), QPoint(), QPoint(0, dy),
+                                              Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                                              Qt.ScrollPhase.NoScrollPhase, False))
+
+        v = self.view
+        v.set_view_mode(MODE_SINGLE)
+        v.set_fit_mode(FIT_WIDTH)
+        for target in (v.viewport(), v.verticalScrollBar()):
+            v.go_to(10, force=True)
+            wheel(target, -120)
+            self.assertEqual(v.page(), 10)
+            self.assertGreater(v._voffset(), 0)
+            for _ in range(50):                              # down to the edge, never past it
+                if v._voffset() >= v._voffset_max():
+                    break
+                wheel(target, -120)
+                self.assertEqual(v.page(), 10)
+            wheel(target, -120)
+            self.assertEqual((v.page(), v._voffset()), (11, 0))
+            wheel(target, 120)
+            self.assertEqual((v.page(), v._voffset()), (10, v._voffset_max()))
+
+    def test_single_mode_resize_and_zoom_keep_the_page(self):
+        v = self.view
+        v.set_view_mode(MODE_SINGLE)
+        v.set_fit_mode(FIT_WIDTH)
+        v.go_to(120)
+        for change in (lambda: v.resize(500, 400), lambda: v.set_zoom(3.0), lambda: v.set_zoom(0.3),
+                       lambda: v.resize(900, 700), lambda: v.set_fit_mode(FIT_PAGE)):
+            change()
+            pump()
+            self.assertEqual(v.page(), 120)
+            self.assertEqual(v.verticalScrollBar().value(), v._scroll().starts[120] + v._voffset())
+
+    def test_single_mode_mixed_page_sizes(self):
+        """Dragging over pages of different sizes: each is fitted, and the bar's range stays the same."""
+        path = os.path.join(self.tmp.name, "mixed.pdf")
+        d = pymupdf.open()
+        for i in range(20):
+            d.new_page(width=842 if i % 2 else 595, height=595 if i % 2 else 842)
+        d.save(path)
+        d.close()
+        doc = PdfDocument(path)
+        v = self.view
+        v.set_document(doc)
+        v.set_view_mode(MODE_SINGLE)
+        bar = v.verticalScrollBar()
+        for fit in (FIT_WIDTH, FIT_PAGE):
+            v.set_fit_mode(fit)
+            maximum = bar.maximum()
+            seen = []
+            for value in range(0, maximum + 1, 25):
+                bar.setValue(value)
+                self.assertEqual((bar.value(), bar.maximum()), (value, maximum))
+                seen.append(v.page())
+            self.assertEqual(seen, sorted(seen))
+            self.assertEqual(set(seen), set(range(20)))
+        v.set_document(None)
+        doc.close()
+
 
 class ThumbnailTest(unittest.TestCase):
     def test_thumbnails_render_lazily(self):
